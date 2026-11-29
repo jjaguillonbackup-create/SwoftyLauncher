@@ -725,10 +725,6 @@ fn an_id_a_removed_addon_held_before_is_not_a_careers_need() {
     ));
     let stale = stop_line(&list, &on, &installed).unwrap();
     assert!(stale.contains("old.season (not installed)"), "{stale}");
-    let mut checked = list.clone();
-    assert!(drop_former_owners(&mut checked, &owners, &installed, &on));
-    assert_eq!(stop_line(&checked[..4], &on, &installed), None);
-    assert!(checked[0].addons.is_empty());
 
     let played: BTreeSet<String> = list.iter().map(|c| c.career.clone()).collect();
     assert!(settle_rows(
@@ -758,7 +754,6 @@ fn an_id_a_removed_addon_held_before_is_not_a_careers_need() {
         alone.contains("old.season (not installed)") && alone.contains("(driver_career:e)"),
         "{alone}"
     );
-    assert!(!drop_former_owners(&mut list, &owners, &installed, &on));
 
     let mut elsewhere = parse(
         r#"[{"career":"driver_career:c","addons":[],"driver_raw":2,"team_raw":530,"vehicle_raw":9,"source":"slots","slot":"c","status":"present"}]"#,
@@ -767,8 +762,6 @@ fn an_id_a_removed_addon_held_before_is_not_a_careers_need() {
     assert_eq!(ids(&elsewhere[0]), ["new.season", "off.season"]);
     let off = stop_line(&elsewhere, &on, &installed).unwrap();
     assert!(off.contains("off.season (off)"), "{off}");
-    assert!(drop_former_owners(&mut elsewhere, &owners, &installed, &on));
-    assert_eq!(stop_line(&elsewhere, &on, &installed), None);
     let other = ["off.season".to_owned()];
     settle_rows(
         &mut elsewhere,
@@ -900,6 +893,60 @@ fn migrating_moves_the_old_files_once_and_the_newer_ids_win() {
     assert!(migrate(&data, &game).unwrap().is_empty());
     assert_eq!(std::fs::read_to_string(path(&data, IDS)).unwrap(), "{\"old\":1}");
     assert!(!legacy_path(&game, IDS).exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn forgetting_takes_only_a_gone_careers_record_off_the_index() {
+    let root = std::env::temp_dir().join(format!("swofty-careers-forget-{}", std::process::id()));
+    std::fs::remove_dir_all(&root).ok();
+    let record = |id: &str, status: &str| {
+        format!(
+            r#"{{"career":"{id}","profile":"p","label":"L {id}","status":"{status}","slot":"{id}","addons":[{{"id":"x.one","why":"{OWN_WHY}"}}]}}"#
+        )
+    };
+    let index = data_path(&root);
+    std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+    std::fs::write(
+        &index,
+        format!(
+            r#"{{"version":1,"careers":[{},{},{}]}}"#,
+            record("a", "present"),
+            record("b", "deleted"),
+            record("c", "missing")
+        ),
+    )
+    .unwrap();
+    let kept = root.join("careers/data/b/x.one.json");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, r#"{"version":1,"data":{}}"#).unwrap();
+    let ids = || read(&index).into_iter().map(|c| c.career).collect::<Vec<_>>();
+
+    assert!(!forget(&root, "a").unwrap());
+    assert!(!forget(&root, "nope").unwrap());
+    assert_eq!(ids(), ["a", "b", "c"]);
+    assert!(forget(&root, "b").unwrap());
+    assert_eq!(ids(), ["a", "c"]);
+    assert!(!forget(&root, "b").unwrap());
+    assert!(forget(&root, "c").unwrap());
+    assert_eq!(ids(), ["a"]);
+    let a = &read(&index)[0];
+    assert_eq!(a.label, "L a");
+    assert_eq!(a.field("slot"), Some("a"));
+    assert_eq!(a.addons[0].id, "x.one");
+    assert!(kept.is_file(), "the career's addon data stays");
+
+    std::fs::write(
+        &index,
+        format!(
+            r#"{{"version":1,"careers":[{},{}]}}"#,
+            record("a", "present"),
+            record("b", "present")
+        ),
+    )
+    .unwrap();
+    assert_eq!(ids(), ["a", "b"]);
+    assert!(read(&index).iter().all(|c| !c.is_gone()));
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -1304,4 +1351,52 @@ fn a_session_records_the_patch_update_a_saved_career_was_saved_with() {
     let list = read(&index);
     assert_eq!(list[0].addons[0].version.as_deref(), Some("1.0.6"));
     std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_restored_slot_list_record_takes_the_id_the_core_gave_its_career_since() {
+    let now = parse(
+        r#"{"careers":[
+        {"career":"driver_career_progressive:667c9aad208c7d9c","profile":"default","slot":"667c9aad208c7d9c","renamed_from":["driver_career:667c9aad208c7d9c"]},
+        {"career":"driver_career:00000000000000b2","profile":"default","slot":"00000000000000b2","source":"slots"}]}"#,
+    );
+    let back = parse(
+        r#"{"careers":[
+        {"career":"driver_career:667c9aad208c7d9c","profile":"default","slot":"667c9aad208c7d9c","source":"slots","slot_season":2},
+        {"career":"driver_career:00000000000000c3","profile":"default","slot":"00000000000000c3","source":"slots"},
+        {"career":"my_team:00000000000000b2","profile":"default","slot":"00000000000000b2","source":"slots"}]}"#,
+    );
+    let out = restored_ids(&now, back);
+    let ids: Vec<&str> = out.iter().map(|c| c.career.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "driver_career_progressive:667c9aad208c7d9c",
+            "driver_career:00000000000000c3",
+            "my_team:00000000000000b2"
+        ]
+    );
+    assert!(!out[0].from_slots());
+    assert_eq!(out[0].extra.get("slot_season").and_then(Value::as_i64), Some(2));
+    assert_eq!(
+        out[0].renamed_from().collect::<Vec<_>>(),
+        ["driver_career:667c9aad208c7d9c"]
+    );
+    assert!(out[1].from_slots() && out[2].from_slots());
+}
+
+#[test]
+fn a_career_is_known_by_its_save_slot_guid_across_ids() {
+    let c = |json: &str| parse(&format!(r#"{{"careers":[{json}]}}"#)).remove(0);
+    let listed = c(r#"{"career":"driver_career:667c9aad208c7d9c","slot":"667c9aad208c7d9c"}"#);
+    let loaded = c(r#"{"career":"driver_career_progressive:667c9aad208c7d9c","profile":"default"}"#);
+    let elsewhere = c(r#"{"career":"driver_career_progressive:667c9aad208c7d9c","profile":"other"}"#);
+    let mine = c(r#"{"career":"driver_career:667c9aad208c7d9c","profile":"default"}"#);
+    assert!(listed.same_career(&loaded) && loaded.same_career(&listed));
+    assert!(mine.same_career(&loaded) && !mine.same_career(&elsewhere));
+    let numbered = c(r#"{"career":"my_team:3","slot":"3"}"#);
+    assert!(!numbered.same_career(&c(r#"{"career":"driver_career:3","slot":"3"}"#)));
+    assert!(numbered.same_career(&c(r#"{"career":"x.my_team:3","renamed_from":["my_team:3"]}"#)));
+    assert_eq!(guid_of("driver_career:0000000000000000"), None);
+    assert_eq!(guid_of("dc-00320000"), None);
 }

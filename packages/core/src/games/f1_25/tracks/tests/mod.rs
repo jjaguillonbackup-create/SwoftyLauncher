@@ -20,6 +20,7 @@ mod profile;
 mod records;
 mod refs;
 mod schedule;
+mod video;
 
 const STOCK_WITH_DATA: [&str; 36] = [
     "melbourne",
@@ -108,6 +109,7 @@ fn build_track(addon: &str, code: &str, base: &str) -> BuildTrack {
         ers: Default::default(),
         copy_directories: Vec::new(),
         ui: None,
+        career_only: false,
         extra: Default::default(),
     };
     let origin = Origin {

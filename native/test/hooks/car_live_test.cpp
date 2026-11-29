@@ -506,10 +506,19 @@ static void v2_virtual()
            "power scale above 4 is refused");
     expect(std::fabs(cl::shaped_torque(100.0f, 1300.0f, 1371.8f, 1.0f, 300.0f) - 100.0f) < 1e-4f,
            "a positive limiter offset changes nothing");
+    uintptr_t live0 = reinterpret_cast<uintptr_t>(car_mem[0]), live1 = reinterpret_cast<uintptr_t>(car_mem[1]);
+    expect(std::fabs(Ops::fuel_flow(live1, 0.02f) - 0.024f) < 1e-6f && std::fabs(Ops::fuel_flow(live0, 0.02f) - 0.01945f) < 1e-6f,
+           "fuel flow follows the k the torque hook last applied for that car");
+    Ops::drive_torque(eng, 100.0f, cut - 3.0f, 1371.8f);
+    expect(Ops::fuel_flow(live1, 0.02f) < 0.024f, "a limiter cut on the torque cuts the fuel with it");
+    expect(Ops::fuel_flow(0, 0.02f) == 0.02f, "a null car leaves the flow alone");
+    expect(cl::scaled_fuel_flow(0.02f, 1.0f) == 0.02f && cl::scaled_fuel_flow(0.02f, 0.0f) == 0.0f,
+           "k = 1 returns the flow bit for bit and k = 0 stops it");
     Ops::drop_owner("profile", SWOFTY_CAR_ALL);
     Ops::drop_owner("one-car", SWOFTY_CAR_ALL);
     expect(Ops::drive_torque(eng, 100.0f, 1000.0f, 1371.8f) == 100.0f && Ops::ai_grip(1, 0, 2.0f) == 2.0f,
            "dropping the layers returns the handlers to doing nothing");
+    expect(Ops::fuel_flow(live1, 0.02f) == 0.02f, "dropping the layers leaves the fuel flow untouched");
 }
 
 static void v2_gating()
@@ -643,6 +652,35 @@ static void v3_fuel()
            "only the entry the game relocked is written");
     expect(Ops::op_unlock_fuel_mixes("a", 0) == SWOFTY_ASSET_OK && Ops::unlocked_mask() == 0,
            "withdrawing the mask stops the writes");
+
+    {
+        std::vector<bool> asked;
+        bool refuse = false;
+        cl::Env saved = Ops::env;
+        Ops::env.race_max_gate = [&](bool lifted) {
+            asked.push_back(lifted);
+            return !refuse;
+        };
+        expect(Ops::op_unlock_fuel_mixes("g", SWOFTY_CAR_FUEL_MIX_RICH) == SWOFTY_ASSET_OK && Ops::unlock_tick() == 0 &&
+                   asked.empty(),
+               "an unlock without max leaves the race rule alone");
+        expect(Ops::op_unlock_fuel_mixes("g", SWOFTY_CAR_FUEL_MIX_MAX) == SWOFTY_ASSET_OK && Ops::unlock_tick() == 1 &&
+                   asked.size() == 1 && asked[0],
+               "unlocking max lifts the race rule once");
+        expect(Ops::unlock_tick() == 0 && asked.size() == 1, "a lifted rule is not asked again");
+        expect(Ops::op_unlock_fuel_mixes("h", SWOFTY_CAR_FUEL_MIX_MAX) == SWOFTY_ASSET_OK &&
+                   Ops::op_unlock_fuel_mixes("g", 0) == SWOFTY_ASSET_OK && Ops::unlock_tick() == 0 && asked.size() == 1,
+               "the rule stays lifted while any owner holds max");
+        refuse = true;
+        expect(Ops::op_unlock_fuel_mixes("h", 0) == SWOFTY_ASSET_OK && Ops::unlock_tick() == 0 && asked.size() == 2 &&
+                   !asked[1] && Ops::race_gate_lifted,
+               "a rule that cannot be put back stays marked lifted");
+        refuse = false;
+        expect(Ops::unlock_tick() == -1 && asked.size() == 3 && !Ops::race_gate_lifted,
+               "clearing the last unlock puts the rule back");
+        expect(Ops::unlock_tick() == 0 && asked.size() == 3, "a restored rule is not asked again");
+        Ops::env = saved;
+    }
 
     expect(SWOFTY_CAR_OPS_VERSION >= 4 && Ops::table.version >= 4 && Ops::table.set_fuel_mix == Ops::op_set_fuel_mix,
            "the op table offers set_fuel_mix from version 4");

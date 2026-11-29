@@ -178,6 +178,11 @@ impl Preview {
             "chase_near" => 4,
             "chase_far" => 5,
             "other" => 6,
+            "trackside" => 7,
+            "reverse_pod" => 8,
+            "nose" => 9,
+            "nose_alt" => 10,
+            "wing" => 11,
             _ => 0,
         };
         self.last_frame = None;

@@ -9,14 +9,19 @@
 #include <string>
 #include <type_traits>
 
+#include <swofty/d3d12.hpp>
 #include <swofty/ease.hpp>
 #include <swofty/events.hpp>
 #include <swofty/fake_hud.hpp>
+#include <swofty/game_assets.hpp>
+#include <swofty/game_mem.hpp>
 #include <swofty/hud_format.hpp>
 #include <swofty/hud_frame.hpp>
 #include <swofty/hud_leaves.hpp>
+#include <swofty/hud_slot.hpp>
 #include <swofty/log_csv.hpp>
 #include <swofty/mem.hpp>
+#include <swofty/overlay_path.hpp>
 #include <swofty/settings_struct.hpp>
 #include <swofty/timing.hpp>
 #include <swofty/hooks.hpp>
@@ -31,6 +36,7 @@
 #include <swofty/systems/power.hpp>
 #include <swofty/systems/pitlane.hpp>
 #include <swofty/systems/race_control.hpp>
+#include <swofty/systems/radio.hpp>
 #include <swofty/systems/sessions.hpp>
 #include <swofty/systems/sounds.hpp>
 #include <swofty/systems/laps.hpp>
@@ -40,6 +46,7 @@
 #include <swofty/systems/wearables.hpp>
 #include <swofty/systems/tracks.hpp>
 #include <swofty/systems/tyre_damage.hpp>
+#include <swofty/systems/ui.hpp>
 #include <swofty/systems/weather.hpp>
 
 #include "sdk_payloads.h"
@@ -126,6 +133,10 @@ SWOFTY_REGISTER
 static void unavailable_without_core()
 {
     CHECK(!detail::registry_table());
+    CHECK(!d3d12::available());
+    CHECK(d3d12::on_srv_created([](void *, const d3d12::SrvCreated *) {}) == d3d12::Result::unavailable);
+    CHECK(d3d12::on_srv_created(nullptr) == d3d12::Result::invalid);
+    CHECK(d3d12::remove_srv_callback(1) == d3d12::Result::unavailable);
     auto v10 = sounds::engine_sounds.add("v10", {.bundle = file("a.bdl")});
     CHECK(v10.empty());
     auto ferrari =
@@ -263,6 +274,31 @@ static void unavailable_without_core()
     CHECK(from_json(to_json(profile), round) && round.power_scale == 0.9725f && round.limiter_offset_rpm == -300 &&
           round.ai_grip_scale == 0.87f && round.when.size() == 2 && !round.fuel_modes);
     CHECK(std::string(cars::profiles.name()) == "car.profile" && !cars::profiles.schema().empty());
+    CHECK(std::string(cars::setup_layouts.name()) == "setup.layout" &&
+          cars::setup_layouts.schema().find("\"x-version\":\"1.0\"") != std::string::npos &&
+          cars::setup_layouts.schema().find("\"sections\"") != std::string::npos);
+    cars::SetupLayout layout_round;
+    cars::SetupLayoutRow lean_row;
+    lean_row.slider = "brake_cooling_front";
+    lean_row.name = "Lean";
+    lean_row.unit = "%";
+    lean_row.min = 83.3f;
+    lean_row.max = 100.f;
+    lean_row.steps = 20;
+    layout_round.sections.push_back({json::Value(int64_t(0)), "Fuel", {lean_row}});
+    cars::SetupLayout layout_back;
+    CHECK(from_json(to_json(layout_round), layout_back) && layout_back.sections.size() == 1 &&
+          layout_back.sections[0].rows[0].steps == 20 && layout_back.sections[0].rows[0].min == 83.3f);
+    cars::Profile team;
+    team.cars.team = {"mercedes"};
+    team.cars.driver = {"game/lewis_hamilton"};
+    team.scope = cars::ProfileScope::global;
+    cars::Profile team_round;
+    CHECK(from_json(to_json(team), team_round) && team_round.cars.team.size() == 1 && team_round.cars.driver.size() == 1 &&
+          team_round.scope == cars::ProfileScope::global && cars::Profile{}.scope == cars::ProfileScope::automatic);
+    CHECK(cars::profiles.schema().find("\"x-version\":\"1.1\"") != std::string::npos &&
+          cars::profiles.schema().find("\"automatic\"") != std::string::npos &&
+          cars::profiles.schema().find("\"driver\"") != std::string::npos);
     CHECK(detail::run_register(nullptr) == 1);
 }
 
@@ -544,6 +580,126 @@ static void schemas()
     CHECK(swofty::to_json(garage_rec).find("\"root\":\"eaid://environment_package/core_assets/objects/textures/\"") !=
               std::string::npos &&
           garage_rec.srgb);
+    std::string boards = tracks::sponsors.schema();
+    CHECK(boards.find("\"x-registry\":\"track.sponsors\"") != std::string::npos &&
+          boards.find("\"x-applies\":\"boot\"") != std::string::npos);
+    CHECK(boards.find("\"x-ref\":\"content.package\"") != std::string::npos && tracks::sponsors.at_major() == "track.sponsors@1");
+    tracks::Sponsors boards_rec;
+    CHECK(swofty::to_json(boards_rec).find("\"root\":\"eaid://environment_package/core_assets/shared_textures/sponsors/\"") !=
+              std::string::npos &&
+          boards_rec.srgb);
+    std::string swap = teams::vehicle_overrides.schema();
+    CHECK(swap.find("\"x-registry\":\"team.vehicle_override\"") != std::string::npos &&
+          swap.find("\"x-applies\":\"session\"") != std::string::npos);
+    CHECK(swap.find("\"x-ref\":\"vehicle\"") != std::string::npos &&
+          swap.find("\"x-ref\":\"driver.identity\"") != std::string::npos &&
+          swap.find("\"x-ref\":\"track\"") != std::string::npos &&
+          teams::vehicle_overrides.at_major() == "team.vehicle_override@1");
+    teams::VehicleOverride swap_rec;
+    CHECK(swap_rec.when.year == 0 && swap_rec.drivers.empty() && swap_rec.when.session_types.empty());
+    std::string box_ui = content::package_ui.schema();
+    CHECK(box_ui.find("\"x-registry\":\"ui.per_package\"") != std::string::npos &&
+          box_ui.find("\"x-applies\":\"content\"") != std::string::npos);
+    CHECK(box_ui.find("\"x-ref\":\"content.package\"") != std::string::npos &&
+          content::package_ui.at_major() == "ui.per_package@1");
+    content::PackageUi ui_rec;
+    CHECK(swofty::to_json(ui_rec).find("\"root\":\"eaid://ui_package/art/\"") != std::string::npos && ui_rec.srgb &&
+          ui_rec.archives.empty());
+    CHECK(std::string(ui::texture_slices.name()) == "ui.texture_slice" && std::string(ui::tiles.name()) == "ui.tile" &&
+          std::string(ui::screens.name()) == "ui.screen" && std::string(ui::routes.name()) == "ui.route" &&
+          std::string(ui::options.name()) == "ui.option" && std::string(ui::hud_widgets.name()) == "hud.widget");
+    std::string ui_tile = ui::tiles.schema();
+    CHECK(ui_tile.find("\"x-applies\":\"read\"") != std::string::npos &&
+          ui_tile.find("\"x-ref\":\"ui.texture_slice\"") == std::string::npos &&
+          ui_tile.find("\"x-ref\":\"ui.route\"") == std::string::npos && ui_tile.find("\"car_category\"") != std::string::npos &&
+          ui::tiles.at_major() == "ui.tile@1");
+    CHECK(ui::routes.schema().find("\"x-ref\":\"ui.screen\"") == std::string::npos &&
+          ui::texture_slices.schema().find("\"x-applies\":\"boot\"") != std::string::npos &&
+          ui::hud_widgets.schema().find("\"x-applies\":\"session\"") != std::string::npos);
+    ui::Tile ui_tile_rec;
+    ui_tile_rec.place = ui::Place::f1_world;
+    ui_tile_rec.title = Text::key("lng_mod_tile");
+    ui_tile_rec.image = ui::texture_slices["mod.settings/tile"];
+    ui_tile_rec.route = ui::routes["mod.settings/open"];
+    std::string ui_tile_json = swofty::to_json(ui_tile_rec);
+    CHECK(ui_tile_json.find("\"place\":\"f1_world\"") != std::string::npos &&
+          ui_tile_json.find("\"image\":\"mod.settings/tile\"") != std::string::npos &&
+          ui_tile_json.find("\"route\":\"mod.settings/open\"") != std::string::npos);
+    ui::Tile ui_tile_back;
+    CHECK(swofty::from_json(ui_tile_json, ui_tile_back) && ui_tile_back.place == ui::Place::f1_world &&
+          ui_tile_back.route.id() == "mod.settings/open");
+    CHECK(ui::set_text("career.hub.title", "x") == Result::unavailable && ui::set_bool("a.b", true) == Result::unavailable &&
+          ui::set_ref("a.b", "c.d") == Result::unavailable);
+    {
+        static std::string ui_path, ui_text;
+        static int ui_flag = -1;
+        SwoftyUi fake_ui{sizeof(SwoftyUi), SWOFTY_UI_VERSION,
+                         [](const char *p, const char *t) -> int {
+                             ui_path = p;
+                             ui_text = t;
+                             return SWOFTY_ASSET_OK;
+                         },
+                         [](const char *p, int v) -> int {
+                             ui_path = p;
+                             ui_flag = v;
+                             return SWOFTY_ASSET_OK;
+                         },
+                         [](const char *, const char *) -> int { return SWOFTY_ASSET_UNAVAILABLE; }};
+        ui::detail::table_override() = &fake_ui;
+        CHECK(ui::set_text("career.hub.title", "Season 1990") == Result::ok && ui_path == "career.hub.title" &&
+              ui_text == "Season 1990");
+        CHECK(ui::set_bool("ui_menu_data.flag", true) == Result::ok && ui_path == "ui_menu_data.flag" && ui_flag == 1);
+        CHECK(ui::set_ref("a.b", "c.d") == Result::unavailable);
+        ui::detail::table_override() = nullptr;
+    }
+    {
+        static std::vector<std::string> fake_ids{"a", "b"};
+        static SwoftyTileList fake_tiles{sizeof(SwoftyTileList),
+                                         SWOFTY_TILE_LIST_VERSION,
+                                         nullptr,
+                                         [](void *) -> int { return int(fake_ids.size()); },
+                                         [](void *, int i, SwoftyTileView *out) -> int {
+                                             if (i < 0 || size_t(i) >= fake_ids.size())
+                                                 return SWOFTY_ASSET_INVALID;
+                                             *out = {fake_ids[size_t(i)].c_str(), "T", "R", "", "home", 0};
+                                             return SWOFTY_ASSET_OK;
+                                         },
+                                         [](void *, int i) -> int {
+                                             if (i < 0 || size_t(i) >= fake_ids.size())
+                                                 return SWOFTY_ASSET_INVALID;
+                                             fake_ids.erase(fake_ids.begin() + i);
+                                             return SWOFTY_ASSET_OK;
+                                         },
+                                         nullptr,
+                                         [](void *, int at, const SwoftyTileSpec *spec) -> int {
+                                             fake_ids.insert(fake_ids.begin() + at, spec->id);
+                                             return SWOFTY_ASSET_OK;
+                                         }};
+        ui::events::HomeTiles home{sizeof(ui::events::HomeTiles), 2, nullptr, &fake_tiles};
+        CHECK(home.tiles().count() == 2 && home.tiles().get(1)->id == "b" && home.tiles().get(1)->place == "home");
+        CHECK(home.remove(0) == Result::ok && home.insert(1, {.id = "z", .title = "Z", .route = "r"}) == Result::ok &&
+              home.tiles().count() == 2 && home.tiles().get(1)->id == "z");
+        CHECK(home.tiles().move(0, 1) == Result::unavailable && home.remove(9) == Result::invalid);
+        std::string seen;
+        for (auto t : home.tiles())
+            seen += std::string(t.id) + ";";
+        CHECK(seen == "b;z;");
+        ui::events::HomeTiles v1{16, 1, nullptr, &fake_tiles};
+        CHECK(!v1.tiles() && v1.remove(0) == Result::unavailable);
+    }
+    ui::events::LangLookup lookup{sizeof lookup, 1, "lng_x", "en", "X", nullptr, nullptr};
+    CHECK(lookup.key() == "lng_x" && lookup.language() == "en" && lookup.text() == "X" &&
+          lookup.set_text("Y") == Result::unavailable);
+    std::string kit = content::box_assets.schema();
+    CHECK(kit.find("\"x-registry\":\"content.box_assets\"") != std::string::npos &&
+          kit.find("\"x-applies\":\"boot\"") != std::string::npos && kit.find("\"marshals\"") != std::string::npos);
+    CHECK(kit.find("\"x-ref\":\"content.package\"") != std::string::npos &&
+          content::box_assets.at_major() == "content.box_assets@1");
+    content::BoxAssets kit_rec;
+    kit_rec.resources = {"eaid://character_package_shared/crowd/"};
+    std::string kit_json = swofty::to_json(kit_rec);
+    CHECK(kit_json.find("\"kind\":\"other\"") != std::string::npos && kit_json.find("\"archive\":null") != std::string::npos &&
+          kit_json.find("\"resources\":[\"eaid://character_package_shared/crowd/\"]") != std::string::npos && kit_rec.srgb);
     std::string tree = career::rnd_trees.schema();
     CHECK(tree.find("\"x-applies\":\"boot\"") != std::string::npos && tree.find("\"x-key\":[\"label\"]") != std::string::npos);
     CHECK(tree.find("\"enum\":[\"aerodynamics\",\"chassis\",\"durability\",\"engine\"]") != std::string::npos);
@@ -785,9 +941,146 @@ static void hud_runtime_headers()
     CHECK(swofty::ease::level(1.f, 4) == 4 && swofty::hud::format::speed(10.f).kph == 36);
 }
 
+namespace fake_game_assets {
+int available() { return 1; }
+int read(const char *uri, uint32_t fragment, void *buf, size_t cap, size_t *len)
+{
+    std::string_view bytes = fragment == SWOFTY_GAME_ALL_FRAGMENTS ? "abcdef" : "abc";
+    if (std::string_view(uri) != "eaid://ui_package/x.bin")
+        return SWOFTY_ASSET_INVALID;
+    *len = bytes.size();
+    if (!buf || cap < bytes.size())
+        return SWOFTY_TOO_SMALL;
+    std::memcpy(buf, bytes.data(), bytes.size());
+    return SWOFTY_ASSET_OK;
+}
+int texture(const char *, SwoftyGameTexture *out)
+{
+    *out = {70, 2, 2, 1, 3};
+    return SWOFTY_ASSET_OK;
+}
+int texture_rgba(const char *, uint32_t layer, uint32_t, void *rgba, size_t cap, uint32_t *w, uint32_t *h)
+{
+    if (cap < 16)
+        return SWOFTY_TOO_SMALL;
+    std::memset(rgba, int(layer), 16);
+    *w = *h = 2;
+    return SWOFTY_ASSET_OK;
+}
+const char *const names[] = {"ferrari", "redbull"};
+int catalogue_find(const char *, const char *name, char *uri, size_t cap, size_t *len, uint32_t *layer)
+{
+    std::string_view u = "eaid://ui_package/art/a.texarray.image";
+    for (uint32_t i = 0; i < 2; i++)
+        if (std::string_view(name) == names[i] && cap > u.size()) {
+            std::memcpy(uri, u.data(), u.size());
+            uri[u.size()] = 0;
+            *len = u.size();
+            *layer = i;
+            return SWOFTY_ASSET_OK;
+        }
+    return SWOFTY_ASSET_INVALID;
+}
+int catalogue_name(const char *, uint32_t index, char *name, size_t cap, size_t *len)
+{
+    if (index >= 2)
+        return SWOFTY_ASSET_LATE;
+    *len = std::strlen(names[index]);
+    if (cap <= *len)
+        return SWOFTY_TOO_SMALL;
+    std::memcpy(name, names[index], *len + 1);
+    return SWOFTY_ASSET_OK;
+}
+const SwoftyGameAssets table = {1, available, read, texture, texture_rgba, catalogue_find, catalogue_name};
+}
+
+static void game_assets_wrappers()
+{
+    namespace ga = swofty::game_assets;
+    ga::detail::set_table(nullptr);
+#if !defined(_WIN32)
+    CHECK(!ga::available());
+#endif
+    std::string out;
+    ga::detail::set_table(&fake_game_assets::table);
+    CHECK(ga::available());
+    CHECK(ga::read("eaid://ui_package/x.bin", out) == ga::Result::ok && out == "abcdef");
+    CHECK(ga::read("eaid://ui_package/x.bin", out, 0) == ga::Result::ok && out == "abc");
+    CHECK(ga::read("eaid://ui_package/y.bin", out) == ga::Result::invalid && out == "abc");
+    size_t n = 0;
+    CHECK(ga::size("eaid://ui_package/x.bin", &n) == ga::Result::ok && n == 6);
+    ga::Image im;
+    CHECK(ga::rgba("eaid://ui_package/art/a.texarray.image", 2, im) == ga::Result::ok && im.width == 2 && im.rgba.size() == 16 &&
+          im.rgba[5] == 2);
+    auto slot = ga::find("overrides.team_logos.list", "redbull");
+    CHECK(slot && slot->layer == 1 && slot->texture == "eaid://ui_package/art/a.texarray.image");
+    CHECK(!ga::find("overrides.team_logos.list", "nobody"));
+    std::vector<std::string> list;
+    CHECK(ga::names("overrides.team_logos.list", list) == ga::Result::ok && list.size() == 2 && list[1] == "redbull");
+    ga::detail::set_table(nullptr);
+}
+
+namespace game_mem_fake {
+struct Call {
+    std::string id;
+    size_t size = 0, offset = 0, n = 0;
+    uint32_t value = 0;
+    bool expect = false;
+    int restores = 0;
+};
+inline Call last;
+inline uint64_t heap[4];
+int write_data(const char *id, size_t size, size_t offset, const void *bytes, size_t n, const void *expect)
+{
+    last.id = id ? id : "";
+    last.size = size, last.offset = offset, last.n = n, last.expect = expect != nullptr;
+    std::memcpy(&last.value, bytes, n < sizeof last.value ? n : sizeof last.value);
+    return SWOFTY_ASSET_OK;
+}
+int restore_data(const char *id)
+{
+    last.id = id ? id : "*";
+    last.restores++;
+    return SWOFTY_ASSET_OK;
+}
+void *alloc(void *, size_t size, size_t) { return size <= sizeof heap ? heap : nullptr; }
+void free(void *, void *p) { last.value = p == heap ? 1u : 0u; }
+inline constexpr swofty::data<"k_Test_ColourTable", uint32_t[6]> colours{};
+inline constexpr swofty::data<"g_Test_Scalar", float> scalar{};
+}
+
+static void game_memory()
+{
+    namespace gm = swofty::game_mem;
+    using namespace game_mem_fake;
+    CHECK(!gm::available());
+    CHECK(gm::write(colours, 4, 0xff00ff00u) == gm::Result::unavailable);
+    CHECK(gm::alloc(16) == nullptr);
+    static_assert(std::is_same_v<gm::detail::element_type<decltype(colours)>, uint32_t>);
+    static_assert(gm::detail::element_count<decltype(colours)> == 6 && gm::detail::element_count<decltype(scalar)> == 1);
+    SwoftyGameMem t{SWOFTY_GAME_MEM_VERSION, write_data, restore_data, alloc, free};
+    gm::set_table(&t);
+    CHECK(gm::available());
+    CHECK(gm::write(colours, 5, 0xff112233u, 0xffffffffu) == gm::Result::ok);
+    CHECK(last.id == "k_Test_ColourTable" && last.size == 24 && last.offset == 20 && last.n == 4 && last.value == 0xff112233u &&
+          last.expect);
+    CHECK(gm::write(colours, 6, 0u) == gm::Result::invalid);
+    CHECK(gm::write(scalar, 0, 1.5f) == gm::Result::ok && last.size == 4 && !last.expect);
+    CHECK(gm::restore(colours) == gm::Result::ok && last.id == "k_Test_ColourTable");
+    CHECK(gm::restore_all() == gm::Result::ok && last.id == "*" && last.restores == 2);
+    uint64_t *p = gm::alloc_array<uint64_t>(4);
+    CHECK(p == heap && gm::alloc_array<uint64_t>(5) == nullptr && gm::alloc_array<uint64_t>(0) == nullptr);
+    gm::free(p);
+    CHECK(last.value == 1u);
+    CHECK(std::strcmp(gm::name(gm::Result::invalid), "invalid") == 0);
+    gm::set_table(nullptr);
+}
+
 int main()
 {
+    game_memory();
     hud_runtime_headers();
+    game_assets_wrappers();
     unavailable_without_core();
     session_operations();
     content_ownership();

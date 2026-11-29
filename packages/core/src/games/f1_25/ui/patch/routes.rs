@@ -243,6 +243,56 @@ pub fn anchor_routes(data: &[u8], screens: &[(String, String, String)]) -> Resul
     })
 }
 
+pub struct RouteClone {
+    pub id: String,
+    pub clone_of: String,
+    pub opens: String,
+}
+
+pub fn clone_route_groups(data: &[u8], clones: &[RouteClone], screens: &[String]) -> Result<Vec<u8>> {
+    if clones.is_empty() {
+        return Ok(data.to_vec());
+    }
+    edit(data, |p| {
+        let gs = root_obj(p)?.at_mut("RouteGroupings")?.a_mut()?;
+        for c in clones {
+            if !screens.iter().any(|s| s == &c.opens) {
+                return Err(err(format!(
+                    "ui.route {}: opens {}, which is not a ui.screen of an enabled addon",
+                    c.id, c.opens
+                )));
+            }
+            if gs.iter().any(|g| id_of(g) == Some(&c.id)) {
+                return Err(err(format!(
+                    "ui.route {}: route group {} exists already",
+                    c.id, c.id
+                )));
+            }
+            let Some(base) = gs.iter().find(|g| id_of(g) == Some(&c.clone_of)) else {
+                let known: Vec<&str> = gs.iter().filter_map(id_of).collect();
+                return Err(err(format!(
+                    "ui.route {}: no route group {} to clone; the file has {}",
+                    c.id,
+                    c.clone_of,
+                    known.join(", ")
+                )));
+            };
+            let mut group = base.clone();
+            replace_strings(&mut group, &|v| (v == c.clone_of).then(|| c.opens.clone()));
+            set_str(group.o_mut()?, "Id", &c.id)?;
+            if let Ok(attrs) = group.o_mut()?.at_mut("Attributes")?.a_mut() {
+                for a in attrs.iter_mut() {
+                    if a.o().ok().and_then(|o| o.str_at("Id").ok()) == Some("Source") {
+                        set_str(a.o_mut()?, "Value", &c.id)?;
+                    }
+                }
+            }
+            gs.push(group);
+        }
+        Ok(())
+    })
+}
+
 pub(super) fn id_of(n: &Node) -> Option<&str> {
     n.as_obj()?.get("Id")?.as_val()?.as_str()
 }
@@ -342,12 +392,13 @@ pub(super) fn nav_routes(groupings: &[Node]) -> Result<Vec<Node>> {
 /// Adds ADDON SETTINGS' route groups, which must be new, and each of `optional` whose group the
 /// routes don't have yet. `f1_world` is the stock routes_f1_world.uir, the source of the main menu's Showroom route.
 pub fn routes(data: &[u8], groups: Vec<Node>, optional: Vec<Node>, f1_world: &[u8]) -> Result<Vec<u8>> {
-    let showroom = swofty_formats::pkg::Pkg::parse(f1_world)
-        .ok()
-        .and_then(|p| showroom_route(p.root.o().ok()?.at("RouteGroupings").ok()?.a().ok()?).ok());
+    let stock = swofty_formats::pkg::Pkg::parse(f1_world).ok();
     edit(data, |p| {
         let gs = root_obj(p)?.at_mut("RouteGroupings")?.a_mut()?;
         let replace = mod_menu_route(gs)?;
+        let showroom = stock
+            .as_ref()
+            .and_then(|s| showroom_route(gs, s.root.o().ok()?.at("RouteGroupings").ok()?.a().ok()?).ok());
         let customisation = customisation_route(gs).ok();
         let nav = nav_routes(gs).ok();
         for g in optional {

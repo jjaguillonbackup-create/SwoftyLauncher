@@ -21,6 +21,9 @@
 [log ai/ai_line_set_guard.cpp]
 [ai] vehicle slot %u has no AI line or tables of its own (its name is in none of the AI maps); %u of its pointers borrow another car's, %u have no donor, %u earlier cars backfilled; brake line settings %s%s
 
+[log ai/ai_marker_cap_guard.cpp]
+[ai] marker cap: an AI lane has %u markers on one channel, more than the game's 256 (side %u, brake %u, corner end %u, corner start %u, ch4 %u, retire %u, width class %u); core compiled its tables (%llu bytes, %u channels dropped)%s
+
 [log career/activity_resume_guard.cpp]
 [career] activity resume: the championship has no race length fields (its track is not in the game mode's track list); the report keeps the default
 [career] activity resume guard: %s: the hook failed: %s
@@ -35,6 +38,14 @@
 [career] calendar track guard: the kept rounds could not be read; the calendar is left as it is
 [career] calendar: %zu of %zu round(s) kept; the season runs without the %zu round(s) on tracks the game has no track data for
 [career] calendar track guard off: %s is not found on this build
+
+[log career/myteam_partrates_guard.cpp]
+[myteam] %s
+[myteam] %s
+[myteam] part rates guard off (SWOFTY_MYTEAM_PARTRATES_GUARD=%s)
+[myteam] part rates guard off: the function's exit is not where it was proven to be (0x%llx)
+[myteam] part rates guard: the hook failed: %s
+[myteam] part rates guard armed: a new My Team career whose local player has no part-rate record skips the player's whole part-rate pass instead of faulting
 
 [log career/myteam_vehicle_guard.cpp]
 [myteam] save: My Team vehicle base %llu (stat id %u) uses vehicle '%s' from %s (%s), which is not in the game data (no entrants.vehicles row; the addon is off or gone); the base is skipped and the rest of the career loads. Turn %s back on, or if it is on, add that engine back in its settings, to bring this car back%s
@@ -161,7 +172,10 @@
 [tyres] slot guard (%s): vehicle %u's fitted option %u has no usable slot in its class's table (count %llu, options %s); slot %d %s with the compounds of option %u's slot%s
 
 [log engine/anim_clip_time_guard.cpp]
-[anim] an animation clip got a time that is not a number, so it shows the clip's first frame%s
+[anim] an animation clip got a time that is not a finite number, so it shows the clip's first frame%s
+
+[log engine/anim_packet_time_guard.cpp]
+[anim] an animation packet (%s) got a time that is not a finite number from F1_25.exe+0x%llx, so it shows its first key%s
 
 [log engine/audio_queue.cpp]
 [audio] queue fix: the overflow queue at %p is not readable; requests pass through
@@ -176,6 +190,11 @@
 %s
 %s
 %s
+
+[log engine/phys_nonfinite_guard.cpp]
+%s
+%s
+[phys] non-finite log: g_Sess_VehicleTable or g_Sess_VehicleCount does not resolve on this build, so its lines do not name the car a body belongs to
 
 [log engine/placed_record.cpp]
 [gfx] placed records: heap %u reached %d of %d this frame (buffer '%s', flags 0x%llx, %llu bytes)
@@ -192,6 +211,7 @@
 [core] boot watchdog grace declined: the frame tick was silent %u ms and no flow is in Entering (limit %llu ms) or Updating (limit %llu ms)
 [core] boot watchdog grace: the flow table stayed busy for %d ms, reading the lock-free snapshot
 [core] boot watchdog grace: the frame tick has been silent %u ms with flow "%s" in %s; the game's watchdog kill is held (up to %u ms)
+[core] boot watchdog grace: %s; the game's watchdog kill is held for %llu ms from now
 
 [log frontend/fe_tile_guard.cpp]
 [fe] tiles: entrant list %s is not in the game data; its tile is left without a list%s
@@ -265,12 +285,16 @@
 [garage] slots: a team at position %llu of the team order has no garage, the world has %llu; teams past the garage count get no garage slot, their cars still race
 
 [log garage/pit_box.cpp]
+[pit] box 13: the pit lane resolves box 12 from PitBox13's placement instead of the safety car's spot
 [pit] guard: a car in the garage has pit box %d, which has no spline slot; it is not aligned%s
 [pit] race tyre change rule off (SWOFTY_RACE_TYRE_RULE=%s)
 [pit] race tyre change rule off: this build does not resolve %s
+[pit] box 13 redirect off (SWOFTY_PIT_BOX_13=%s)
+[pit] box 13 redirect off: this build does not resolve %s and %s
 [pit] box guard off (SWOFTY_PIT_BOX_GUARD=%s)
 [pit] box guard off: needs %s and %s, which this build does not resolve
 [pit] race tyre change rule %s
+[pit] box 13 redirect %s
 [pit] box guard %s
 
 [log garage/pit_garage_state.cpp]
@@ -295,6 +319,9 @@
 
 [log session/estimate_laptime_guard.cpp]
 [session] a virtual session lap estimate has no tyre object for vehicle %u, so it returns the lap time unchanged%s
+
+[log session/marshal_lights_guard.cpp]
+[guard] +0x%llx null object skipped: the first marshal light is in no marshal light zone, so the zone walk erases it and ends at the start of the light list instead of reading before it%s
 
 [log session/quali_tyres_guard.cpp]
 [tyres] %s: option %u (%s) is qualifying only, refused in session %u%s
@@ -336,6 +363,10 @@
 [log session/thrustmaster_lcd.cpp]
 [tmlcd] a sector entrant has no record, so the wheel LCD keeps its last team name%s
 
+[log tracks/collision_pool_guard.cpp]
+%s%s
+%s
+
 [log tracks/gp_weekend_track_guard.cpp]
 [gp] %s
 [gp] weekend track guard: %s is not found on this build
@@ -359,7 +390,12 @@
 [saves] custom_track_list count lines %s
 
 [log tracks/track_select.cpp]
+[tracks] track data lookup guard: %s%s
 %s
 [tracks] track select guard off (SWOFTY_TRACK_GUARD=%s)
+[tracks] track data lookup guard off (SWOFTY_TRACK_LOOKUP_GUARD=%s)
 [tracks] track select guard off: needs %s, which this build does not resolve
+[tracks] track data lookup guard off: needs %s, which this build does not resolve
+[tracks] track select guard off: needs %s, which this build does not resolve
+[tracks] track data lookup guard %s
 [tracks] track select guard %s

@@ -22,13 +22,30 @@ pub(crate) fn named(name: &str) -> Vec<GameProcess> {
         .filter_map(|e| {
             let pid = e.file_name().to_str()?.parse().ok()?;
             let comm = std::fs::read_to_string(e.path().join("comm")).ok()?;
-            (comm.trim_end() == name && !is_dead(&e.path())).then(|| GameProcess {
+            let named = comm.trim_end() == name || {
+                let cmdline = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+                runs_exe(&cmdline, name)
+            };
+            (named && !is_dead(&e.path())).then(|| GameProcess {
                 pid,
                 started: started(pid),
                 origin: Origin::default(),
             })
         })
         .collect()
+}
+
+/// Whether a process's first argument names the exe `name`, as a Unix or Windows path in any case. Wine
+/// keeps the Windows path there, and a program that renames its main thread, like the EA app's
+/// `CrBrowserMain`, or a name longer than 15 bytes, never shows in `comm`.
+#[cfg(target_os = "linux")]
+pub(super) fn runs_exe(cmdline: &[u8], name: &str) -> bool {
+    let first = cmdline.split(|&b| b == 0).next().unwrap_or_default();
+    let first = String::from_utf8_lossy(first);
+    first
+        .rsplit(['/', '\\'])
+        .next()
+        .is_some_and(|file| !file.is_empty() && file.eq_ignore_ascii_case(name))
 }
 
 /// A process that has exited and is only waiting for its parent to reap it (`Z`), or is gone (`X`).
@@ -54,6 +71,24 @@ pub fn descends_from(pid: u32, ancestor: u32) -> bool {
 #[cfg(not(target_os = "linux"))]
 pub fn descends_from(_: u32, _: u32) -> bool {
     false
+}
+
+/// The exe name of the process that started this one, when it can be read.
+#[cfg(target_os = "linux")]
+pub fn parent_name() -> Option<String> {
+    let parent = parent(std::process::id())?;
+    let comm = std::fs::read_to_string(format!("/proc/{parent}/comm")).ok()?;
+    Some(comm.trim_end().to_owned())
+}
+
+#[cfg(windows)]
+pub fn parent_name() -> Option<String> {
+    win32::parent_name(std::process::id())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn parent_name() -> Option<String> {
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -152,6 +187,93 @@ pub(super) mod win32 {
             let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size) != 0;
             CloseHandle(handle);
             ok.then(|| std::path::PathBuf::from(String::from_utf16_lossy(&buf[..size as usize])))
+        }
+    }
+
+    /// The command line of the process `pid`, as Windows keeps it for the process (`ProcessCommandLineInformation`,
+    /// Windows 8.1 and later), or None when it cannot be opened.
+    pub fn command_line(pid: u32) -> Option<String> {
+        const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+        #[repr(C)]
+        struct UnicodeString {
+            length: u16,
+            _maximum_length: u16,
+            buffer: *const u16,
+        }
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn NtQueryInformationProcess(
+                process: *mut c_void,
+                class: u32,
+                info: *mut c_void,
+                len: u32,
+                returned: *mut u32,
+            ) -> i32;
+        }
+        // SAFETY: the handle is checked before use and closed once. The buffer is u64s, so the UNICODE_STRING the
+        // call writes at its start is aligned; its `buffer` points inside our buffer, which outlives the read, and
+        // `length` is in bytes.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let mut needed = 0u32;
+            NtQueryInformationProcess(
+                handle,
+                PROCESS_COMMAND_LINE_INFORMATION,
+                std::ptr::null_mut(),
+                0,
+                &mut needed,
+            );
+            let mut buf = vec![0u64; (needed.max(64 * 1024) as usize).div_ceil(8)];
+            let status = NtQueryInformationProcess(
+                handle,
+                PROCESS_COMMAND_LINE_INFORMATION,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                &mut needed,
+            );
+            CloseHandle(handle);
+            if status < 0 {
+                return None;
+            }
+            let text = &*(buf.as_ptr() as *const UnicodeString);
+            if text.buffer.is_null() {
+                return None;
+            }
+            let chars = std::slice::from_raw_parts(text.buffer, usize::from(text.length) / 2);
+            Some(String::from_utf16_lossy(chars))
+        }
+    }
+
+    /// The exe file name of the process that started `pid`, from the process list.
+    pub fn parent_name(pid: u32) -> Option<String> {
+        // SAFETY: as in process_ids; the entry is zeroed with its size set and exe_file is read only up to its
+        // NUL inside the array.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
+                return None;
+            }
+            let mut entry: ProcessEntry32W = std::mem::zeroed();
+            entry.size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            let mut all = Vec::new();
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                let len = entry.exe_file.iter().position(|&c| c == 0).unwrap_or(MAX_PATH);
+                all.push((
+                    entry.process_id,
+                    entry.parent_process_id,
+                    String::from_utf16_lossy(&entry.exe_file[..len]),
+                ));
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+            let parent = all.iter().find(|(id, _, _)| *id == pid)?.1;
+            all.into_iter()
+                .find(|(id, _, _)| *id == parent)
+                .map(|(_, _, name)| name)
         }
     }
 

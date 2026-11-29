@@ -68,6 +68,31 @@ A Halo-like dial: a base, a speed text, a boost lamp, a level bar, a battery gau
 
 `swofty hud compose <addon folder> registry/hud.json` writes the archives to a folder and exits 1 when a stock archive that carries a composed resource is left out. `swofty hud check` asserts the stock facts below against the game's original files, with the archives that carry each resource the composer writes and that they all hold the same copy.
 
+## A HUD file behind a setting
+
+A `when` at the top of a HUD file composes its records only while it holds, with the same keys as an [op file's `when`](/reference/addons/settings#content-that-needs-another-addon): option values and `addon`. A file whose `when` does not hold adds nothing to the HUD, and the build lists it as off. The composition is made when the profile builds, so the option binds `db` and a change applies at the next launch.
+
+```jsonc [swofty.json]
+{
+  "compat": { "game": "f1_25", "launcher": ">=1.10.14" },   // older launchers ignore the when and always compose the file
+  "options": [
+    { "id": "season_hud", "type": "toggle", "label": "Season HUD", "default": true, "binds": "db" }
+  ],
+  "operations": { "hud": ["hud/season.json"] }
+}
+```
+
+```jsonc [hud/season.json]
+{
+  "when": { "season_hud": true },        // off: the game's own HUD, with nothing composed
+  "hud.element": {
+    "season": { "dial": "f1_26", "sprites": { … }, "elements": [ … ] }
+  }
+}
+```
+
+The core loads every file in `registry/` as registry data and refuses a top-level `when` there, so a HUD file with a `when` sits outside `registry/`. The build warns about one inside it.
+
 ## Units and placement
 
 One HUD unit is one pixel of a 640x360 frame, the origin is the dial centre and `v` points down. A record written in Project Halo's tower unit (1/3 px at 1080p) says `"units": "tower"`; the composer reads every `at`, `bounds`, `box`, `pitch`, `gap`, `size` and `cap_height` in that unit (0.03 scene units) and the default `hud` stays 0.018. A sprite's `bounds` is where it sits in that frame, so a sprite's art lines up with the others without an `at`. The record's root sits where the bottom of its box lands on the stock bottom customisation point; the box is `box`, else the bounds of the sprite named `base`, else the bounds of every sprite. That point differs by a few hundred-thousandths between the dials, so a record that must land on one exact spot in every dial sets `root_y`, in its own units, `v` down from the dial centre; a variant's `root_y` overrides it for that dial. The selection box follows the root either way.
@@ -323,6 +348,168 @@ The scene a scene target grows is read after every other addon's whole replaceme
 
 A record is not bound to the dials. With `screen` in place of `dial` its elements go on the standings board, the replay screen's drivers list or the spectator tower, with `show` and `also` naming the leaf that shows them on each screen, `stock_nodes` hiding the game's own parts while they show and `restyle` reshaping the Race Control banner: [HUD screens](/reference/ops/hud-screens). Team logos, the series logo and colour bars come from the game's own textures through the `unit` kind, `texture` bindings and stock-texture sprites: [HUD textures and units](/reference/ops/hud-textures). The rows of a timing tower are the `repeat`, `stack` and `centre` fields above. A group that slides or fades on a bool leaf carries a `motion`: [HUD motion](/reference/ops/hud-motion).
 
+## Yield a part
+
+A record with `yield` in place of `dial`, `scene` or `screen` hides whole parts of the HUD while its leaf is on: the game's own part and every addon's records on it. It draws nothing and has no sprites or elements. An addon that draws a part with the [overlay](/reference/std/overlay) yields that part, and a season HUD's tower or dial on it is hidden with the stock one.
+
+```jsonc [hud/yield.json]
+{
+  "hud.element": {
+    "tower": {
+      "prefix": "fbo_tower",                                    // optional, as in any record
+      "yield": {
+        "parts": ["standings", "replay", "spectator", "lap_counter"],
+        "while": { "view_model": "view_model_data.hud_fbo_tower" }   // a view_model leaf or a path
+      }
+    },
+    "dial": {
+      "yield": {
+        "parts": ["f1_26", "f1_25", "f2"],
+        "while": { "view_model": "view_model_data.hud_fbo_dial" }
+      }
+    }
+  }
+}
+```
+
+The native code sets the leaf:
+
+```cpp [native/src/main.cpp]
+#include <swofty/hud.hpp>
+
+void on_frame(float)
+{
+    swofty::hud::set("view_model_data.hud_fbo_tower", tower_drawn());   // true: the stock tower and every record on it are hidden
+}
+```
+
+While the leaf is false or never written, the part is what it would be without the yield record, records and all. `"not": true` on `while` hides the part while the leaf is false. A yield record takes only `yield` and `prefix`; the check refuses anything else, an unknown part, an empty `parts` and a `while` that is not a `view_model` leaf or a `path`.
+
+The parts:
+
+| part | scene | null inside | template node |
+|---|---|---|---|
+| `f1_26` | `art/osd/components/dial/dial_om_xm.idf` | `boundless_customisation` | `hud_f1_dial_om_xm.osd_visibility_option.f1_om_xm_dial_child`; spectator `hud_spectator_2.content.bottom_right.f1_26_dial` |
+| `f1_25` | `art/osd/components/dial/dial_complete.idf` | `boundless_customisation` | `hud_f1_dial.osd_visibility_option.f1_dial_child`; spectator `hud_spectator_2.content.bottom_right.modern_dial` |
+| `f2` | `art/osd/components/dial/dial_f2_complete.idf` | `boundless_customisation` | `hud_f2_dial.osd_visibility_option.f2_dial_child`; spectator `hud_spectator_2.content.bottom_right.f2_dial` |
+| `standings` | `art/osd/components/driver_position_table/driver_position_table_stacked.idf` | `Scene Root` | `hud_track_position.osd_visibility_option.track_position` |
+| `replay` | `art/screens/theatre/replay_highlights.idf` | `elements_null`, all but `replay_interface` | `replays_and_highlights` in `screens/replays_and_highlights.ui` |
+| `spectator` | `art/osd/components/spectator_mode/spec_driver_position_table.idf` and `art/osd/screens/spectator_mode_2.idf` | `Scene Root`; `Scene Root`, `session_timer` only | `hud_spectator_2.content` in `screens/hud_spectator_2.ui`, through `spectator_mode_2 > driver_position_table` and `spectator_mode_2` |
+| `lap_counter` | `art/osd/components/lap_counter/lap_counter.idf` | `Scene Root` | `hud_lap_counter.osd_visibility_option` |
+| `flag_box` | `art/osd/components/message_system/race_condition_flag_message.idf` | `boundless` | `hud_left_notification_dynamic.osd_visibility_option.left_notification.left_message` and its `_p2` twin; spectator `hud_spectator_2.content` through `spectator_mode_2 > race_condition_flag_message` |
+| `notifications` | `art/osd/components/message_system/message_system.idf` and `art/osd/components/spectator_mode/spec_race_control_message.idf` | `Scene Root`; `Scene Root` | `hud_notifications_dynamic.osd_visibility_option.hud_notifications_dynamic` and its `_p2` twin; spectator `hud_spectator_2.content` through `spectator_mode_2 > race_control_message` |
+| `session_timer` | `art/osd/components/session_timer/q_session_timer.idf` | `boundless` | `hud_session_timer_dynamic.session_timer` |
+| `minimap` | `art/osd/components/minimap/minimap_combined.idf`, `art/osd/components/minimap/minimap.idf` and `art/osd/components/full_track_map/full_track_map.idf` | `Scene Root`; `Scene Root`; `Scene Root` | `hud_dynamic_minimap.osd_visibility_option.map`; spectator `hud_spectator_2.content` through `spectator_mode_2 > mini_map` and `spectator_mode_2 > track_map` |
+
+Scenes are `eaid://ui_package/…` paths; the dials' and the standings' template is `templates/hud_dynamic_templates.ui`. The dial, `flag_box`, `notifications` and `minimap` parts hide the part in the race HUD and the spectator HUD, the spectator screen's race control banner and its minimap and full track map among them. The minimap's and the full track map's scenes are also inside `minimap_combined.idf`; the race HUD binds only the null of `minimap_combined.idf`, so the nulls inside them stay at their default there and show.
+
+For each part the composer puts one null `<prefix>_yield` inside the element of the table and moves that element's children into it, and adds a group `<prefix>_yield_<part>` under each template node with one node `v_yield` (`v_yield_1`, `v_yield_2` … for a part's further scenes) whose `visible` is NOT the leaf, default true:
+
+```text
+dial_complete.idf
+  Scene Root
+    boundless_customisation
+      fbo_dial_yield                      the null, shown while hud_fbo_dial is off
+        frame, fuel, holder_central, pit_indicator
+        s11_onboard…, s11_onboard_w_…     every record's elements and wrappers
+    tl_customisation, br_customisation
+
+hud_dynamic_templates.ui
+  hud_f1_dial.osd_visibility_option.f1_dial_child
+    fbo_dial_yield_f1_25                  the group
+      v_yield                             layout fbo_dial_yield, visible = NOT view_model_data.hud_fbo_dial
+```
+
+The nulls go in after every other step of the composer and after every other addon's archive changes to those scenes, a whole-file replacement of the scene included. They hold every record whatever the load order and prefixes. The ids of the moved elements follow their new paths, every name stays, and the drawing order stays: where the picked children are not next to each other (records' hosts after `replay_interface` on the replay screen), each run gets its own null, `<prefix>_yield`, `<prefix>_yield_2` … with a node each (`v_yield`, `v_yield_2` …). Several yield records on one part nest their nulls, the one whose prefix sorts first innermost, and each hides the part while its own leaf is on. A yield binds only its own null: it never meets another addon's claim on a stock element and does not count as one. The HUD editor runs no template and shows the part as it is without the yield.
+
+The composer writes a part's scene and template where it already writes them (`hud_scene.erp`, `hud_screen_scene.erp`, `hud_replay.erp` …, every copy alike) and otherwise adds `hud_yield.erp` (and `hud_yield_2.erp` … for other sets of archives) over every stock archive that carries them. The build lists `<prefix>: yields <parts> while <leaf> is on`.
+
+### Other game screens
+
+A yield record's `stock_nodes` entries with `ui` hide elements of a game screen other than the HUD template while a leaf is on (schema 1.6). An entry names the screen file, a node of it (`template`), the scene that node's layout reaches and the elements, as a screen record's [`stock_nodes`](/reference/ops/hud-screens) do for the HUD template. `while` defaults to the yield's leaf, and `parts` may be empty:
+
+```jsonc [hud/stock.json]
+{
+  "hud.element": {
+    "after_race": {
+      "prefix": "fbo_y_after",
+      "yield": { "while": { "view_model": "view_model_data.hud_fbo_after_race" } },
+      "stock_nodes": [
+        {
+          "ui": "screens/broadcast_persistent.ui",              // or the eaid://ui_package/… path
+          "template": "broadcast_persistent",                    // a node path of that screen
+          "scene": "eaid://ui_package/art/osd/scenes/osd.idf",   // required with ui
+          "wrap": ["broadcast_ui_generic", "driver_of_the_day", "broadcast_radio_emote"]
+        },
+        {
+          "ui": "screens/persistent.ui",
+          "template": "persistent.subtitles",
+          "scene": "eaid://ui_package/art/screens/persistent_screen/persistent_screen.idf",
+          "wrap": ["subtitles_generic"],
+          "while": { "view_model": "view_model_data.hud_fbo_subtitles" }   // this entry's own leaf
+        }
+      ]
+    }
+  }
+}
+```
+
+A screen node shows and hides the scene element its layout chain ends at, and the stock nodes above already bind `visible` on those elements, so the entries `wrap` them: each element gets a null `<prefix>_w_<element>` around it in its place in the scene, and the group `<prefix>_sn<i>` under the node gets one node per element (`v_<element>` for `hide`, `v_w_<element>` for `wrap`) with `visible` NOT the leaf, default true:
+
+```text
+osd.idf
+  osd_screens.intros_and_outros.null_override
+    fbo_y_after_w_broadcast_ui_generic       the null, shown while hud_fbo_after_race is off
+      broadcast_ui_generic                   the stock element, its name and node binding kept
+
+screens/broadcast_persistent.ui
+  broadcast_persistent
+    broadcast_ui_generic_small               the stock node, untouched (path, id, signals, visible)
+    fbo_y_after_sn0                          the group
+      v_w_broadcast_ui_generic               layout fbo_y_after_w_broadcast_ui_generic, visible = NOT view_model_data.hud_fbo_after_race
+```
+
+The stock nodes keep their paths, ids, signals and `visible` bindings; only the scene gains the nulls. The node's layout chain names the scene element to wrap: `broadcast_persistent.broadcast_ui_generic_small` binds `broadcast_ui_generic`, `driver_of_the_day_group` binds `driver_of_the_day`, `victory_vo` binds `broadcast_radio_emote`, `persistent.subtitles.subtitle_animations` binds `subtitles_generic` in `persistent_screen.idf` (through `persistent.subtitles`, which binds `persistent_screen > subtitles`).
+
+The composer reads each screen and scene as the other addons leave them and writes them to every stock archive that carries them, in `hud_screen_nodes.erp` (and `_2.erp` … per set of archives): `broadcast_persistent.ui` goes over `flow_race.erp` and `screens/broadcast_persistent.erp`, `osd.idf` over the twelve archives that carry it, `persistent.ui` over `flow_persistent.erp` and `screens/persistent.erp`, `persistent_screen.idf` over the five that carry it. The launcher's own change to `persistent.ui` (the online popup gate) is in the composed copy.
+
+An entry that does not fit the screen as it is, a node path or element that is not there, an element named twice in the scene or hidden by default, a `hide` on an element another node already shows and hides, is left out and the screen stays as it is. The build lists each entry:
+
+```text
+fbo_y_after: broadcast_persistent.ui broadcast_persistent hides 3 elements of osd.idf (3 through a new wrapper null) while view_model_data.hud_fbo_after_race is on
+fbo_y_after: stock_nodes broadcast_persistent.ui broadcast_persistent.no_such_node left out, so the screen stays as it is: <reason>
+```
+
+`ui` refuses the files the composer writes itself (`templates/hud_dynamic_templates.ui`, `screens/hud_spectator_2.ui`, `screens/replays_and_highlights.ui`); their parts are yield parts or a screen record's `stock_nodes`. An entry with `ui` on any other record is refused.
+
+## A template-only record
+
+A record with `template` in place of `dial`, `scene`, `screen` or `yield` adds the templates of one `.ui` file of your addon to the game's HUD templates and draws nothing else. The record takes `template` and `prefix` only.
+
+```json [registry/hud.json]
+{
+  "hud.element": {
+    "tyre_letters": {
+      "template": { "file": "ui/tyre_letter.ui", "view_model": "hud.f1990.tyre_letter" }
+    }
+  }
+}
+```
+
+Each template of the file keeps its own name. A name the HUD templates already have stops the build, and so does a missing file. A `hud.widget` record is this form under another name: `{ "view_model": "...", "tmpl": "ui/tyre_letter.ui" }` builds the same record, and a widget and an element of one id are refused. The build log names each one: `hud: hud.widget tyre_letters -> hud.element swofty.f1-1990/tyre_letters`.
+
+## An editor entry of your own
+
+A `hud.slot` record in the same files adds an entry to the HUD editor with its own selection box, which the player moves, resizes and switches off. Native code reads the placement with `swofty/hud_slot.hpp` and draws there with the overlay: [HUD slots](/reference/std/hud-slots).
+
+```jsonc [registry/hud.json]
+{
+  "hud.slot": {
+    "radio": { "name": "Team radio", "rect": [0.02, 0.55, 0.28, 0.12], "anchor": "left" }
+  }
+}
+```
+
 ## Bridge addons
 
 Two addons that each replace `hud_dynamic_templates.ui` whole used to leave the later one the winner, and a third addon spliced their copies together by hand (Project Halo + Planked + Brake Check Panel does that). The build now merges whole replacements of the template and of the scenes node by node, and a `hud.element` composition starts from the merged result, so that bridge is no longer needed. See [two addons replacing one UI resource](/reference/ops/erp#two-addons-replacing-one-ui-resource) for the rules and the build lines and warnings.
@@ -383,19 +570,16 @@ A compose error (an unknown game value, a missing sprite, a prefix two records s
 
 The editor `.uipre` the composer writes starts from the copy step 2 leaves. A setter that copy already has with the same value is kept once: an addon that ships its own copy of `driver_position_table_stacked.uipre` with `mask` hidden (Project Halo does) and a screen record that hides `mask` too compose, and the file lists `mask` once. Element names the composer adds carry the record's prefix, so they never meet another addon's.
 
-Three claims stop the build, naming the addons on both sides and the addons to turn off:
+Two claims stop the build, naming the addons on both sides and the addons to turn off:
 
 | claim | when |
 |---|---|
 | the editor preview | the copy already sets one of the composer's setters to another value (shows what the composer hides, another text in a label) |
-| the board | a node under a screen's parent that the game's template has not got already shows and hides the stock board the screen masks (`mask` on the standings): another addon replaces the same board |
-| a stock part | a node the game's template has not got already shows and hides an element a record's `stock_nodes` or `restyle` hides |
+| a stock part | a node the game's template has not got already shows and hides an element a record's `restyle` hides |
 
-Two template nodes that show and hide one element fight: one board takes one addon's tower. Project Halo's timing tower (`tt_ctl.tt_mask` on `mask`) and TV Timing Tower's record stop the build with:
+Another addon's node on the stock board a screen masks (Project Halo's timing tower: `tt_ctl.tt_mask` on `mask`, shown by `view_model_data.hud_tt_show`) stops nothing. The record masks the board through wrapper nulls, as it does beside another record, so the game's own list shows only while neither addon's tower is on. The build says `<prefix>: screen standings: another addon's template node <node> masks the stock board too, so this record masks it through wrapper nulls`. Each addon's own tower still draws on its own leaf: with both on, both towers draw, so switch one of them off in its own settings. The size estimate for the board counts the other addon's tower too (its layered scene beyond the game's own), so two towers that together fill HUD customisation's tree past the game's 65,536 slots give the `hud_editor` warning and the Play-time notice.
 
-```text
-the HUD elements do not compose: Project Halo and TV Timing Tower both replace the Track Position list, and only one of them can switch the game's own list off; turn Project Halo or TV Timing Tower off in this profile (Project Halo's template node hud_track_position.osd_visibility_option.track_position.tt_ctl.tt_mask already shows and hides mask)
-```
+Another addon's node that shows and hides an element a record's `stock_nodes` hides (Project Halo's `v_tt_lapc_car_category_logo` on `car_category_logo` of `lap_counter.idf`, with SWOFTY 2010) stops nothing either: the record hides that element through a wrapper null, so it shows only while both allow it, and the build says `<prefix>: another addon's template node shows and hides <element> (<node>) of <scene> too, so this record hides it through wrapper nulls`.
 
 The other side is the addon whose archive change put the node or setter there. When no addon's change holds it, the refusal says "another addon" and asks for Send Logs.
 
@@ -408,7 +592,19 @@ The other side is the addon whose archive change put the node or setter there. W
 - A resource the composer writes goes to every stock archive that carries it, not only to the archives its overlay is made for; an archive that also carries the resource gets an added `<archive>_2.erp` with the composed copies and the archive's new resources. A build that would leave a stock copy beside a composed one stops with `the composed HUD of <addons> would leave the game's own copy of a resource beside the composed one`.
 - A record's nodes are checked against the stock files: the template without the added groups and the signals to them is the stock template, node for node.
 
-The anim nodes a gauge or sweep adds are named `zh_<element>...`, which sorts after every stock name in the scene's anim string table.
+The anim nodes a gauge, sweep or motion adds are named `zh_<prefix>_<element>...`, which sorts after every stock name in the scene's anim string table. The table is sorted, and the names a record appends must sort after its last string. When another addon's copy of the scene already ends the table at or past `zh_<prefix>_` (Project Halo 0.2.4's `dial_complete` ends at `zh_sg8_anim`), the record's anim nodes take the first of `zi_` to `zz_` that sorts after it, and the build says so:
+
+```text
+s10_onboard: the anim string table of dial_complete.idf already ends at zh_sg8_anim, so this record's anim names start zi_
+```
+
+A table that ends past every one of them stops the build, naming the addon whose copy filled it:
+
+```text
+the HUD elements do not compose: Project Halo and SWOFTY 2010 both animate the dial, and Project Halo's animation names leave none after them for SWOFTY 2010; turn Project Halo or SWOFTY 2010 off in this profile (Project Halo's anim string table ends at zz_~)
+```
+
+A decision on a game value reads its states from the stock MVCD on that value under the dial's parent in the game's own template. Another addon's template can carry an MVCD of its own on the same value beside it (Project Halo's `halo_ctl.drs_state` on `drs_pit_state`), and the decision still takes the game's.
 
 ::: info Credit
 The element templates, the placement maths, the clip keys and the binding rules follow Project Halo by nyannoying (https://github.com/nyannoying1337/f1-25-project-halo). Uses work from Project Halo by nyannoying.

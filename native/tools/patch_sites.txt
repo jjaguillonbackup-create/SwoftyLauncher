@@ -59,6 +59,12 @@ core/assets/lang_override.cpp: void refresh_keys(const KeySet &keys) { install(g
 core/assets/lang_override.cpp: size_t s = install(gather(nullptr), nullptr); => none
 core/assets/lang_override.cpp: auto r = safetyhook::InlineHook::create(reinterpret_cast<void *>(g_find_at), reinterpret_cast<void *>(&find_hook)); => inline sig S_SET_FIND
 core/assets/lang_override.cpp: auto r = safetyhook::InlineHook::create(reinterpret_cast<void *>(at), reinterpret_cast<void *>(&init_hook)); => inline sig S_MODULE_INIT
+core/assets/lang_override.cpp: bool install(bool late, const std::string &subscribers) override => none
+core/hooks/mfd_pages_point.cpp: g_point = std::make_unique<GamePoint>(mfd_point::POINT, "Hud_MfdVm_RefreshPanelAvailability", => inline binding Hud_MfdVm_RefreshPanelAvailability
+core/hooks/track_select_point.cpp: bool install(bool late, const std::string &subscribers) override => none
+core/hooks/track_select_point.cpp: g_gp = std::make_unique<GamePoint>(ui_points::TRACK_SELECT_POINT, GP, reinterpret_cast<void *>(&d_gp), game_ops()); => inline binding Trk_GrandPrixTrackSelectVm_RefreshTrackList
+core/hooks/track_select_point.cpp: g_cs = std::make_unique<GamePoint>(ui_points::TRACK_SELECT_POINT, CS, reinterpret_cast<void *>(&d_cs), game_ops()); => inline binding Trk_SettingsSelectTrackTabVm_RefreshTrackList
+core/hooks/ui_hot_points.cpp: g_point = std::make_unique<GamePoint>(ui_hot::VM_POINT, "Vm_Resolve_RegistryNode", reinterpret_cast<void *>(&d_resolve), => inline binding Vm_Resolve_RegistryNode
 core/assets/overlay.cpp: auto r = safetyhook::InlineHook::create(reinterpret_cast<void *>(at), reinterpret_cast<void *>(fn)); => via
 core/assets/overlay.cpp: return hook(h_resolve, at, &resolve_hook, "overlay: Fs_Resolve_Mount"); => inline sig S_RESOLVE
 core/assets/overlay.cpp: hook(h_lang, at, &load_lang_hook, "lang: Loc_Load_LanguageFile"); => inline sig S_LOAD_LNG
@@ -86,7 +92,9 @@ core/diagnostics/perf/frames.cpp: if (!runtime::write_slot(reinterpret_cast<ULON
 core/diagnostics/perf/vq.cpp: p.write = runtime::import_write; => import *!VirtualQuery *!_beginthreadex
 core/diagnostics/perf/vq.cpp: void install() => none
 core/diagnostics/perf/vq.hpp: void install(); => none
+core/diagnostics/part_pool.cpp: auto made = safetyhook::MidHook::create(reinterpret_cast<void *>(at), on_alloc); => mid sig SITE
 core/diagnostics/session_job_probe.cpp: if (auto r = runtime::loader::install(hook, at, FUNC, on_entry); !r) { => mid binding FUNC
+core/diagnostics/session_loader.cpp: if (auto r = runtime::loader::install(hook, at, name, fn); !r) { => mid binding UPDATE UNLOAD
 core/events/events.cpp: auto h = safetyhook::MidHook::create(reinterpret_cast<void *>(at), fn); => via
 core/events/events.cpp: h_flow = mid(S_FLOW, flow_mid); => mid sig S_FLOW
 core/events/events.cpp: h_session_enter = mid(S_SESSION_ENTER, session_enter_mid); => mid sig S_SESSION_ENTER
@@ -102,6 +110,7 @@ core/frontend/main_menu/navigation_hooks.cpp: auto h = safetyhook::InlineHook::c
 core/frontend/main_menu/navigation_hooks.cpp: auto h = safetyhook::InlineHook::create(reinterpret_cast<void *>(at), reinterpret_cast<void *>(container_detour)); => inline sig S_CONTAINER
 core/frontend/main_menu/tiles.cpp: if (!VirtualProtect(block.at, sizeof jmp, PAGE_EXECUTE_READWRITE, &old)) { => bytes=5 sig S_BLOCK
 core/frontend/mfd.cpp: auto r = safetyhook::InlineHook::create(reinterpret_cast<void *>(update), reinterpret_cast<void *>(&update_hook)); => inline sig S_UPDATE
+core/diagnostics/tyre_models.cpp: } else if (auto r = safetyhook::InlineHook::create(target, detour)) { => inline sig S_UPDATE_VEHICLE
 core/frontend/player_name.cpp: auto h = safetyhook::InlineHook::create(reinterpret_cast<void *>(at), reinterpret_cast<void *>(&lookup_hook)); => inline sig S_NAME
 core/frontend/player_name/copies.cpp: return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void *>(at), data, n, &done) != 0 && done == n; => none
 core/frontend/popup.cpp: auto r = safetyhook::InlineHook::create(reinterpret_cast<void *>(a_construct), reinterpret_cast<void *>(&construct_hook)); => inline rel32 S_MOTD MOTD_CONSTRUCT
@@ -120,13 +129,15 @@ core/frontend/view_state.cpp: safetyhook::MidHook install(const runtime::Sig &si
 core/frontend/view_state.cpp: auto h = safetyhook::MidHook::create(reinterpret_cast<void *>(at), fn); => via
 core/frontend/view_state.cpp: h_photo_on = install(S_PHOTO_ON, [](safetyhook::Context &) { view_state.photo_on(); }); => mid sig S_PHOTO_ON
 core/frontend/view_state.cpp: h_photo_off = install(S_PHOTO_OFF, [](safetyhook::Context &) { view_state.photo_off(); }); => mid sig S_PHOTO_OFF
-core/frontend/view_state.cpp: h_camera = install(S_CAMERA, [](safetyhook::Context &ctx) { view_state.camera(ctx); }); => mid sig S_CAMERA
+core/frontend/view_state.cpp: h_camera_setting = install(S_CAMERA, [](safetyhook::Context &ctx) { view_state.camera(ctx); }); => mid sig S_CAMERA
+core/frontend/view_state.cpp: auto hook = install(S_VIEWPORT_CAMERA, [](safetyhook::Context &ctx) { view_state.viewport_camera(ctx); }); => mid sig S_VIEWPORT_CAMERA
 core/frontend/view_state.cpp: h_pause = install(S_PAUSE, [](safetyhook::Context &ctx) { view_state.pause(ctx); }); => mid sig S_PAUSE
 core/guards/ai/ai_curves_guard.cpp: const guards::MidHookSpec spec{ => mid sig S_READ
 core/guards/ai/ai_ers_guard.cpp: const swofty_core::guards::MidHookSpec spec{ => mid sig S_READ
 core/guards/career/activity_resume_guard.cpp: runtime::loader::Installed r = runtime::loader::install(slot, at, s.what, skip); => via
 core/guards/career/activity_resume_guard.cpp: if (arm(h_first, S_FIRST, first) && arm(h_second, S_SECOND, second)) => mid sig S_FIRST S_SECOND
 core/guards/career/calendar_track_guard.cpp: const swofty_core::guards::MidHookSpec spec{ => mid sig S_CALENDAR_FILLED
+core/guards/career/myteam_partrates_guard.cpp: runtime::loader::Installed r = runtime::loader::install(h_record, at, S_RECORD_LOAD.what, record_load); => mid sig S_RECORD_LOAD
 core/guards/career/rnd_suppliers_guard.cpp: runtime::loader::Installed l = runtime::loader::install(h_load, load, S_LOAD.what, reinterpret_cast<void *>(&load_hook)); => inline sig S_LOAD
 core/guards/career/rnd_suppliers_guard.cpp: runtime::loader::Installed a = runtime::loader::install(h_add, add, S_ADD.what, reinterpret_cast<void *>(&add_hook)); => inline sig S_ADD
 core/guards/career/sequencer_records_guard.cpp: runtime::loader::Installed r = runtime::loader::install(hook, at, site, fn); => via
@@ -158,22 +169,27 @@ core/guards/session/teammate_pairs_guard.cpp: const guards::MidHookSpec spec{ =>
 core/guards/tracks/gp_weekend_track_guard.cpp: runtime::loader::Installed r = runtime::loader::install(into, at, sig.what, fn); => via
 core/guards/tracks/gp_weekend_track_guard.cpp: bool tyres = arm(S_PRESET_TRACK_READ, h_track, track_read); => mid sig S_PRESET_TRACK_READ
 core/guards/tracks/gp_weekend_track_guard.cpp: bool session = arm(S_SESSION_TRACK_READ, h_session, session_track_read); => mid sig S_SESSION_TRACK_READ
+core/hud/overlay/joy.cpp: safetyhook::InlineHook::create(fns[i], reinterpret_cast<void *>(detours[i]), safetyhook::InlineHook::StartDisabled); => outside dinput8
 core/hooks/car_live.cpp: g_built = std::make_unique<session_points::MidPoint>("car.built", "site_Car_LiveCarBuilt", &m_built, game_ops()); => mid binding site_Car_LiveCarBuilt
 core/hooks/car_live.cpp: g_reset = std::make_unique<GamePoint>("car.reset", "Car_Systems_Reset_Thunk", reinterpret_cast<void *>(&d_reset), game_ops()); => inline binding Car_Systems_Reset_Thunk
 core/hooks/car_live.cpp: g_replay = std::make_unique<GamePoint>("car.upgrades.replayed", "Car_Upgrades_ApplyToVehicle", => inline binding Car_Upgrades_ApplyToVehicle
 core/hooks/car_live.cpp: g_wing = std::make_unique<GamePoint>("car.parts.register", "Car_FrontWing_Init", reinterpret_cast<void *>(&d_wing_init), => inline binding Car_FrontWing_Init
 core/hooks/car_live.cpp: std::make_unique<GamePoint>("car.damage", "Car_FrontWing_OnCollision", reinterpret_cast<void *>(&d_wing_hit), game_ops()); => inline binding Car_FrontWing_OnCollision
+core/hooks/car_live.cpp: g_apply = std::make_unique<GamePoint>("car.setup.apply_entry", "Car_Setup_ApplyTuning", => inline binding Car_Setup_ApplyTuning
 core/hooks/car_live.cpp: g_pit = std::make_unique<GamePoint>("session.pit", "Game_Pitlane_SetVehicleStatus", reinterpret_cast<void *>(&d_pit_status), => inline binding Game_Pitlane_SetVehicleStatus
 core/hooks/car_live.cpp: g_pit_tyres = std::make_unique<GamePoint>("session.pit_stop.tyres", "Game_PitLane_ApplyPitstopTyres", => inline binding Game_PitLane_ApplyPitstopTyres
 core/hooks/car_live.cpp: std::make_unique<session_points::MidPoint>("car.setup.applied", "site_Car_SetupTuningApplied", &m_setup, game_ops()); => mid binding site_Car_SetupTuningApplied
 core/hooks/dispatch.hpp: virtual bool install(bool late, const std::string &subscribers) = 0; => none
 core/hooks/game_point.hpp: bool install(bool late, const std::string &subscribers) override => none
 core/hooks/game_point.hpp: auto h = safetyhook::InlineHook::create(reinterpret_cast<void *>(at), detour_); => via
+core/hooks/game_points.cpp: auto h = safetyhook::MidHook::create(reinterpret_cast<void *>(at), LOGO_FNS[i]); => mid binding site_Game_DriverSelect_TeamLogoFormat site_Game_TeamSelect_TeamLogoFormat site_Game_DriverSelect_BadgeFormat site_Game_GridRundown_TeamLogoBind
+core/hooks/game_points.cpp: bool install(bool late, const std::string &subscribers) override => none
 core/hooks/game_points.hpp: slot = std::make_unique<GamePoint>(s.point, s.binding, detour, ops); => via
 core/hooks/game_points.hpp: make(add, ADD_ACTIVITY, reinterpret_cast<void *>(&d_add_activity), ce::AddActivity::version); => inline spec ADD_ACTIVITY
 core/hooks/game_points.hpp: make(decide, DECIDE, reinterpret_cast<void *>(&d_decide), ce::ContractDecide::version); => inline spec DECIDE
 core/hooks/game_points.hpp: make(sign, SIGN, reinterpret_cast<void *>(&d_sign), ce::ContractSign::version); => inline spec SIGN
 core/hooks/game_points.hpp: make(fuel, FUEL, reinterpret_cast<void *>(&d_fuel), te::FuelLoad::version); => inline spec FUEL
+core/hooks/car_live.cpp: if (!VirtualProtect(p, sizeof want, PAGE_EXECUTE_READWRITE, &old)) => bytes=2 binding site_Game_Mfd_FuelMixMaxRaceGate
 core/hooks/session_points.cpp: if (!VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &old)) => via
 core/hooks/session_points.hpp: bool install(bool late, const std::string &subscribers) override => none
 core/hooks/session_points.hpp: auto h = safetyhook::MidHook::create(reinterpret_cast<void *>(at), fn_); => via
@@ -189,6 +205,7 @@ core/hooks/session_points.hpp: make(rules_init, RULES_INIT, reinterpret_cast<voi
 core/hooks/session_points.hpp: make(director_update, DIRECTOR_UPDATE, reinterpret_cast<void *>(&d_director_update)); => inline spec DIRECTOR_UPDATE
 core/hooks/session_points.hpp: make(director_set_active, DIRECTOR_SET_ACTIVE, reinterpret_cast<void *>(&d_director_set_active)); => inline spec DIRECTOR_SET_ACTIVE
 core/hooks/vtable_point.hpp: bool install(bool late, const std::string &subscribers) override => none
+core/hooks/ui_points.hpp: bool install(bool late, const std::string &subscribers) override => none
 core/loading/game_settings.cpp: list.push_back({Getter<K>::target, SWOFTY_MIXIN_WRAP, 100, (void *)&get<K>, (void **)&orig<K>}); => inline binding-consts target
 core/render/d3d12/arm_gate.cpp: if (!install(*e.hook, targets[i], detours[i], e.name)) => outside d3d12
 core/render/d3d12/device_hooks.cpp: ok = install(hooks.setname, (*reinterpret_cast<void ***>(buffer))[SETNAME_SLOT], => outside d3d12
@@ -203,13 +220,14 @@ core/render/d3d12/hooking.cpp: if (!runtime::loader::install(h, reinterpret_cast
 core/render/d3d12/hooking.hpp: bool install(safetyhook::InlineHook &h, void *target, void *detour, const char *what); => none
 core/render/d3d12/list_state.cpp: ok = install(*w.h, (w.slot == PSO1_SLOT ? vt4 : vt)[w.slot], w.detour, "ID3D12GraphicsCommandList state"); => outside d3d12
 core/render/d3d12/rtas_guard.cpp: ok = install(hook, target, reinterpret_cast<void *>(&build_rtas_hook), => outside d3d12
-core/render/d3d12/srv_clamp.cpp: bool ok = vt && VirtualProtect(&vt[SRV_SLOT], sizeof(void *), PAGE_READWRITE, &old); => outside d3d12
+core/render/d3d12/srv_clamp.cpp: bool ok = install(hooks.create_srv, target, detour, "ID3D12Device::CreateShaderResourceView"); => outside d3d12
 core/render/d3d12/swapchain_hooks.cpp: if (!install(*w.h, target, w.detour, w.what)) { => outside d3d12
 core/render/d3d12/swapchain_hooks.cpp: install(hooks.present, sc_vt[8], reinterpret_cast<void *>(&present_hook), "IDXGISwapChain::Present"); => outside d3d12
 core/render/d3d12/swapchain_hooks.cpp: install(hooks.present1, sc_vt[22], reinterpret_cast<void *>(&present1_hook), "IDXGISwapChain1::Present1"); => outside d3d12
 core/render/d3d12/swapchain_hooks.cpp: install(hooks.resize, sc_vt[13], reinterpret_cast<void *>(&resize_hook), "IDXGISwapChain::ResizeBuffers"); => outside d3d12
 core/render/d3d12/swapchain_hooks.cpp: install(hooks.resize1, sc_vt[39], reinterpret_cast<void *>(&resize1_hook), "IDXGISwapChain3::ResizeBuffers1"); => outside d3d12
 core/render/d3d12/swapchain_hooks.cpp: install(hooks.color_space, sc_vt[38], reinterpret_cast<void *>(&color_space_hook), "IDXGISwapChain3::SetColorSpace1"); => outside d3d12
+core/runtime/game_mem.cpp: if (!VirtualProtect(p, n, PAGE_READWRITE, &old)) => none
 core/runtime/imports.hpp: if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) => via
 core/runtime/loader/hook_install.cpp: Installed install(safetyhook::MidHook &h, uintptr_t at, const char *what, safetyhook::MidHookFn fn) => via
 core/runtime/loader/hook_install.cpp: auto made = safetyhook::MidHook::create(reinterpret_cast<void *>(at), fn); => via
@@ -254,3 +272,6 @@ core/testing/virtual_pad.cpp: auto g = safetyhook::InlineHook::create(get, reint
 core/testing/virtual_pad.cpp: auto c = safetyhook::InlineHook::create(caps, reinterpret_cast<void *>(x_get_caps)); => outside xinput
 loader/version.c: if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) => import USER32.dll!RegisterClassExW USER32.dll!CreateWindowExW KERNEL32.dll!CreateMutexW
 loader/version.c: if (!VirtualProtect(at, 1, PAGE_EXECUTE_READWRITE, &old)) => outside kernel32 kernelbase
+core/hooks/setup_layout_hooks.cpp: auto b = runtime::loader::install(h_build, build, S_BUILD.what, reinterpret_cast<void *>(&d_build)); => inline sig S_BUILD
+core/hooks/setup_layout_hooks.cpp: auto p = runtime::loader::install(h_populate, populate, S_POPULATE.what, reinterpret_cast<void *>(&d_populate)); => inline sig S_POPULATE
+core/hooks/setup_layout_hooks.cpp: auto ch = runtime::loader::install(h_changed, changed, S_VALUE_CHANGED.what, reinterpret_cast<void *>(&d_changed)); => inline sig S_VALUE_CHANGED

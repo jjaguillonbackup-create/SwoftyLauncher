@@ -61,9 +61,15 @@ impl Shell {
         self.account.allowed() || (cfg!(debug_assertions) && std::env::var_os("SWOFTY_FAKE_MP").is_some())
     }
 
+    pub(crate) fn tab_home(&self, tab: Tab) -> Page {
+        tab.home_with(self.nav_mp())
+    }
+
     pub(crate) fn sub_nav(&self, layout_width: f32) -> Option<SubNav> {
         let tab = self.navigation.page.tab();
+        let own_store = self.games.side().is_some();
         let (links, fixed) = match tab {
+            Some(Tab::Library) if own_store => return None,
             Some(Tab::Library) => {
                 let mut links = vec![
                     Link::new(Page::Addons, Some(self.library.listed().count())),
@@ -74,12 +80,10 @@ impl Shell {
                 (links, 3)
             }
             Some(Tab::Online) => {
-                let access = self.nav_mp();
-                let links: Vec<Link> = online_pages(access, self.tt_admin())
+                let links: Vec<Link> = online_pages(self.nav_mp(), self.tt_admin())
                     .into_iter()
                     .map(|page| match page {
                         Page::Multiplayer => Link::named(page, self.rooms_tab_label()),
-                        Page::Online if access => Link::named(page, self.trial_tab_label()),
                         page => Link::new(page, None),
                     })
                     .collect();
@@ -172,6 +176,10 @@ impl Shell {
     }
 
     pub(crate) fn nav_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reset_scale_key(ev, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let key = ev.keystroke.key.as_str();
         let plain = !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.platform;
         if key == "escape" && self.navigation.page == Page::Addons && cx.stop_active_drag(window) {
@@ -215,7 +223,7 @@ impl Shell {
                 && plain
                 && (self.scaling.mode.is_some_and(|m| m.is_tv()) || ev.keystroke.modifiers.alt);
             if wanted && self.root_focus.is_focused(window) {
-                self.navigation.cursor = Some(Cursor::on_tab(self.navigation.page.tab()));
+                self.navigation.cursor = Some(Cursor::in_tabs(self.game_tabs(), self.navigation.page.tab()));
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -234,7 +242,7 @@ impl Shell {
         };
         cx.stop_propagation();
         if let Some(k) = moved {
-            if cursor.apply(k, Tab::ALL.len() + ACTIONS, links.len()) == Step::IntoPage {
+            if cursor.apply(k, self.game_tabs().len() + ACTIONS, links.len()) == Step::IntoPage {
                 self.navigation.cursor = None;
                 self.navigation.popover = None;
                 window.focus(&self.root_focus, cx);
@@ -243,8 +251,8 @@ impl Shell {
             }
         } else if key == "enter" || key == "space" {
             match cursor.row {
-                Row::Tabs if cursor.col < Tab::ALL.len() => {
-                    let tab = Tab::ALL[cursor.col];
+                Row::Tabs if cursor.col < self.game_tabs().len() => {
+                    let tab = self.game_tabs()[cursor.col];
                     let page = if self.navigation.page.tab() == Some(tab) {
                         self.navigation.page
                     } else {
@@ -252,7 +260,7 @@ impl Shell {
                     };
                     self.open_page(page, cx);
                 }
-                Row::Tabs => match Action::ALL[cursor.col - Tab::ALL.len()] {
+                Row::Tabs => match Action::ALL[cursor.col - self.game_tabs().len()] {
                     Action::Notifications => self.open_popover(Popover::Notices, cx),
                     Action::Settings => self.open_page(Page::Settings, cx),
                     Action::Account => {

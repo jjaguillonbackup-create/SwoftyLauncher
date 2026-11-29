@@ -1,15 +1,19 @@
+#include "core/live/entrant_ids.hpp"
 #include "core/live/live_bus.hpp"
 #include "core/live/live_rows.hpp"
 #include "core/live/live_snapshot.hpp"
 #include "core/live/live_state.hpp"
 #include "core/live/live_telemetry_fill.hpp"
 #include "core/live/live_turns.hpp"
+#include "core/frontend/view_state.hpp"
+#include "core/live/live_hud.hpp"
+#include "core/live/live_udp.hpp"
 #include "core/live/live_tyre_images.hpp"
 #include "core/live/race_control.hpp"
 #include "core/runtime/build.hpp"
 #include "core/runtime/runtime.hpp"
 #include "core/telemetry/telemetry_feed.hpp"
-#include "core/render/badges/badge_images.hpp"
+#include "core/render/portraits/driver_portraits.hpp"
 
 #include <swofty/mem.hpp>
 #include <swofty/mixin.hpp>
@@ -51,6 +55,7 @@ const Named SITE_NAMES[] = {
     {"g_Live_ControllerSystem", &lv::Sites::controllers},
     {"vt_Sess_ControllerSystem", &lv::Sites::vt_controllers},
     {"vt_Sess_HumanController", &lv::Sites::vt_human},
+    {"vt_Sess_RaceRuleset", &lv::Sites::vt_race_ruleset},
     {"g_Live_SectorEnds", &lv::Sites::sector_block},
     {"g_Live_SectorCount", &lv::Sites::sector_count},
     {"g_Live_RacingVehicles", &lv::Sites::track_world},
@@ -94,6 +99,11 @@ lv::bus::Queue g_bus_queue;
 lv::bus::Subscriber g_bus_sub;
 std::atomic<bool> g_bus_armed;
 double g_bus_tried = -1e9;
+lv::udp::Source g_udp;
+lv::udp::Clock g_udp_clock;
+lv::hud::Bridge g_hud;
+std::mutex g_udp_lock;
+std::atomic<bool> g_udp_said;
 
 double qpc_ms()
 {
@@ -225,7 +235,10 @@ void decide_gates(const lv::BuildProof &build)
             swofty::log("[live] %s off: %s (SWOFTY_LIVE_FORCE=1 reads it unverified)", lv::group_name(g), lv::ROWS[g].needs);
     }
     for (const lv::Unread &u : lv::UNREAD)
-        swofty::log("[live] %s off: needs %s", u.name, u.needs);
+        if (u.udp)
+            swofty::log("[live] %s from memory off: needs %s; read from %s", u.name, u.needs, u.udp);
+        else
+            swofty::log("[live] %s off: needs %s", u.name, u.needs);
 }
 
 void publish()
@@ -234,9 +247,21 @@ void publish()
     g_snap.frame = ++g_frame;
     g_snap.valid = g_live->active();
     g_snap.ses = g_live->ses;
+    g_snap.memory_clock = g_live->ses.have & lv::CLOCK_HAVE;
     std::memcpy(g_snap.cars, g_live->cars, sizeof g_snap.cars);
     std::memcpy(g_snap.details, g_live->details, sizeof g_snap.details);
     std::memcpy(g_snap.present, g_live->present, sizeof g_snap.present);
+    {
+        std::lock_guard<std::mutex> u(g_udp_lock);
+        uint64_t now = g_udp_clock.step(GetTickCount64(), frontend::view::pause_reasons() != 0);
+        if (g_snap.valid)
+            g_udp.merge(g_snap.ses, g_snap.cars, g_snap.details, g_snap.present, now);
+        else
+            g_udp.end();
+    }
+    lv::hud::apply(g_snap.ses, g_hud.step(lv::hud::from_view(frontend::view::flow_seen(), frontend::view::current().flags,
+                                                             frontend::view::pause_reasons()),
+                                          GetTickCount64()));
     g_snap.official = g_official;
     g_snap.turn_length = g_turns.length;
     lv::snap_end(&g_snap);
@@ -419,9 +444,10 @@ const SwoftyLive table = {SWOFTY_LIVE_VERSION,
                           live_seq,
                           live_driver_name,
                           live_team_badge_texture,
-                          badge_images::api,
+                          driver_portraits::live_images,
                           live_tyre_icon_texture,
-                          live_car_detail};
+                          live_car_detail,
+                          driver_portraits::driver_portrait};
 
 }
 
@@ -503,15 +529,40 @@ uint32_t live_fill_feed(SwoftyTelemetryFeed &f)
     lv::Snapshot s;
     if (!lv::snap_read(&g_snap, &s) || !s.valid)
         return 0;
-    uint32_t groups = lv::fill_feed(f, s.ses, s.cars, s.present);
+    SwoftyLiveSession ses = lv::memory_session(s);
+    uint32_t groups = lv::fill_feed(f, ses, s.cars, s.present);
     if (g_verify) {
         swofty::tel::feed_init(&g_mem_view);
-        lv::fill_feed(g_mem_view, s.ses, s.cars, s.present);
+        lv::fill_feed(g_mem_view, ses, s.cars, s.present);
     }
     return groups;
 }
 
 bool live_verify() { return g_on && g_verify; }
+
+void live_udp(const uint8_t *buf, size_t len)
+{
+    if (!g_on)
+        return;
+    bool read;
+    {
+        std::lock_guard<std::mutex> u(g_udp_lock);
+        read = g_udp.feed(buf, len, g_udp_clock.at(GetTickCount64()));
+    }
+    if (read && !g_udp_said.exchange(true)) {
+        DWORD err = GetLastError();
+        swofty::log("[live] reading the session clock, lap count, race control messages, DRS, pit timing and identity "
+                    "from the game's UDP packets (format %d)",
+                    buf[0] | buf[1] << 8);
+        SetLastError(err);
+    }
+}
+
+swofty_core::live::udp::Moments live_udp_take()
+{
+    std::lock_guard<std::mutex> u(g_udp_lock);
+    return g_udp.take();
+}
 
 const SwoftyTelemetryFeed &live_memory_view() { return g_mem_view; }
 
@@ -525,6 +576,57 @@ std::vector<LiveEvent> live_take_events()
                        e.a, e.b});
     g_events.clear();
     return out;
+}
+
+}
+
+namespace swofty_core::live::entrant_ids {
+
+Read read_car(uint32_t vehicle, Ids &out, std::string *why)
+{
+    static std::mutex lock;
+    static lv::Sites sites;
+    static SystemSlot mode_slot;
+    static const lv::BuildProof *build = nullptr;
+    static bool looked = false;
+    std::lock_guard<std::mutex> g(lock);
+    if (!looked) {
+        looked = true;
+        build = runtime::same_build() ? &lv::KB_BUILD : lv::proof_for(module_stamp());
+    }
+    if (!build) {
+        if (why)
+            *why = "this game build has no proven entrant layout";
+        return Read::off;
+    }
+    if (!sites.game_manager || !sites.key_game_mode || !sites.key_team_tables || !sites.key_session_component)
+        for (const Named &n : SITE_NAMES)
+            if (n.slot == &lv::Sites::game_manager || n.slot == &lv::Sites::key_game_mode ||
+                n.slot == &lv::Sites::key_team_tables || n.slot == &lv::Sites::key_session_component)
+                sites.*n.slot = swofty::api && swofty::api->resolve ? swofty::api->resolve(n.name) : 0;
+    lv::Decision d = lv::decide(sites, *build, false);
+    if (!d.gates[lv::G_BADGES]) {
+        const lv::Verdict &v = d.verdict[lv::G_BADGES];
+        if (why)
+            *why = v.why == lv::Why::site
+                       ? std::string(unresolved_name(v.missing)) + " does not resolve on the " + build->name + " build"
+                       : std::string("the entrant chain is not proven on the ") + build->name + " build";
+        return Read::off;
+    }
+    lv::Mem mem;
+    mem.fn = kernel_copy;
+    uintptr_t system = system_by_key(mem, sites.game_manager, sites.key_game_mode, mode_slot);
+    if (!system) {
+        if (why)
+            *why = "the game mode system is not in the game manager's registry yet";
+        return Read::not_ready;
+    }
+    Read r = entrant(mem, system, vehicle, d.gates[lv::G_DRIVER_NAMES], out);
+    if (why && r == Read::not_ready)
+        *why = "the session entrant list is not built yet";
+    else if (why && r == Read::no_entrant)
+        *why = "no session entrant has this car's vehicle index";
+    return r;
 }
 
 }

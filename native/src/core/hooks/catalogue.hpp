@@ -91,6 +91,14 @@ inline constexpr Event EVENTS[] = {
     {"session.red_flag", N, "swofty::race_control::events::RedFlag", 1, false, Fired::yes, nullptr},
     {"session.penalty.issue", C, SHELL, 1, false, Fired::no, nullptr},
     {"session.car.status", N, "swofty::race_control::events::CarStatus", 1, false, Fired::yes, nullptr},
+    {"session.penalty", N, "swofty::race_control::events::Penalty", 1, false, Fired::yes, nullptr},
+    {"session.penalty.served", N, "swofty::race_control::events::PenaltyServed", 1, false, Fired::yes, nullptr},
+    {"session.drs", N, "swofty::race_control::events::Drs", 1, false, Fired::yes, nullptr},
+    {"session.start_lights", N, "swofty::race_control::events::StartLights", 1, false, Fired::yes, nullptr},
+    {"session.safety_car.phase", N, "swofty::race_control::events::SafetyCarPhase", 1, false, Fired::yes, nullptr},
+    {"session.fastest_lap", N, "swofty::race_control::events::FastestLap", 1, false, Fired::yes, nullptr},
+    {"session.classification", N, "swofty::race_control::events::Classification", 1, false, Fired::yes, nullptr},
+    {"session.start_reaction", N, "swofty::race_control::events::StartReaction", 1, false, Fired::yes, nullptr},
     {"session.player.control", C, "swofty::sessions::events::PlayerControl", 1, false, Fired::game, nullptr},
     {"session.finish", N, SHELL, 1, false, Fired::no, nullptr},
     {"session.grid.group_result", C, SHELL, 1, false, Fired::no, nullptr},
@@ -107,7 +115,7 @@ inline constexpr Event EVENTS[] = {
     {"car.built", N, "swofty::cars::events::Built", 1, false, Fired::game, nullptr},
     {"car.reset", N, "swofty::cars::events::Reset", 1, false, Fired::game, nullptr},
     {"car.upgrades.replayed", N, "swofty::cars::events::UpgradesReplayed", 1, false, Fired::game, nullptr},
-    {"car.setup.applied", N, "swofty::cars::events::SetupApplied", 1, false, Fired::game, nullptr},
+    {"car.setup.applied", N, "swofty::cars::events::SetupApplied", 2, false, Fired::game, nullptr},
     {"car.parts.register", N, "swofty::cars::events::PartsRegister", 1, false, Fired::game, nullptr},
     {"car.damage", N, "swofty::cars::events::Damage", 1, true, Fired::game, nullptr},
     {"car.tyre.damage", N, "swofty::tyre_damage::events::Damage", 1, false, Fired::yes, nullptr},
@@ -116,7 +124,27 @@ inline constexpr Event EVENTS[] = {
     {"ai.controller.update", C, "swofty::ai::events::ControllerUpdate", 1, true, Fired::game, nullptr},
     {"hud.spectator.visible", M, "swofty::spectator::events::HudVisible", 1, false, Fired::game, nullptr},
 
+    {"ui.era.tiles", M, "swofty::ui::events::EraTiles", 2, false, Fired::game, nullptr},
+    {"ui.home.tiles", M, "swofty::ui::events::HomeTiles", 2, false, Fired::game, nullptr},
+    {"ui.career_content.tiles", M, "swofty::ui::events::CareerContentTiles", 2, false, Fired::game, nullptr},
+    {"ui.car_category.tiles", M, "swofty::ui::events::CarCategoryTiles", 2, false, Fired::game, nullptr},
+    {"ui.track_select.build", M, "swofty::ui::events::TrackSelectBuild", 2, false, Fired::game, nullptr},
+    {"ui.screen.built", N, "swofty::ui::events::ScreenBuilt", 1, false, Fired::game, nullptr},
+    {"ui.route.open", C, "swofty::ui::events::RouteOpen", 1, false, Fired::game, nullptr},
+    {"ui.vm.resolve", M, "swofty::ui::events::VmResolve", 2, true, Fired::game, nullptr},
+    {"lang.lookup", M, "swofty::ui::events::LangLookup", 1, true, Fired::game, nullptr},
+    {"hud.mfd.pages", M, "swofty::ui::events::MfdPages", 1, false, Fired::game, nullptr},
+
     {"audio.bundle.resolve", M, "swofty::sounds::events::BundleResolve", 1, false, Fired::no, nullptr},
+    {"team.logo.resolve", M, "swofty::teams::events::LogoResolve", 1, false, Fired::game, nullptr},
+
+    {"speech.line", N, "swofty::speech::events::Line", 1, false, Fired::yes, nullptr},
+    {"speech.line.timed", N, "swofty::speech::events::Timed", 1, false, Fired::yes, nullptr},
+    {"speech.line.end", N, "swofty::speech::events::Ended", 1, false, Fired::yes, nullptr},
+
+    {"radio.line", N, "swofty::radio::events::Line", 1, false, Fired::yes, nullptr},
+    {"radio.line.start", N, "swofty::radio::events::Started", 1, false, Fired::yes, nullptr},
+    {"radio.line.end", N, "swofty::radio::events::Ended", 1, false, Fired::yes, nullptr},
 };
 
 inline const Event *find(std::string_view id)

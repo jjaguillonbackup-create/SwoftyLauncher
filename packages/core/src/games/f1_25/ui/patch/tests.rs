@@ -150,6 +150,12 @@ fn the_popup_gate_leaves_stock_popups_alone() {
 }
 
 #[test]
+fn the_popup_gate_goes_in_once() {
+    let gated = persistent_gate(&stock_popup()).unwrap();
+    assert_eq!(persistent_gate(&gated).unwrap(), gated);
+}
+
+#[test]
 fn a_signal_to_the_popup_labels_fails_the_check() {
     let stock = stock_popup();
     let gated = edit(&persistent_gate(&stock).unwrap(), |p| {
@@ -547,14 +553,52 @@ fn home_with_theatre() -> Vec<u8> {
                     1,
                     Some("theatre_container"),
                 ),
+                stock_home_f1_world_route(),
             ],
         ),
         route_group("settings_container", vec![]),
     ])
 }
 
+fn stock_home_f1_world_route() -> Node {
+    route(
+        "f1_world",
+        vec![
+            route_cmd("Wait", 1, &[("Time", "0")], None),
+            route_cmd(
+                "StartStandardWipe",
+                2,
+                &[("Video", "ui_wipes/ui_wipe_standard_in.bk2")],
+                Some("1"),
+            ),
+            route_cmd("Wait", 3, &[("Time", "0")], None),
+            route_cmd("InputState", 4, &[], Some("2")),
+            route_cmd(
+                "TriggerSubRoute",
+                5,
+                &[("SubRoute", "close"), ("Target", "fe_home"), ("To", F1_WORLD_HUB)],
+                Some("3"),
+            ),
+            route_cmd(
+                "TriggerSubRoute",
+                6,
+                &[
+                    ("SubRoute", "open_no_input"),
+                    ("Target", F1_WORLD_HUB),
+                    ("From", "fe_home"),
+                    ("Message", ""),
+                ],
+                Some("5"),
+            ),
+        ],
+        "4,6",
+        1,
+        None,
+    )
+}
+
 #[test]
-fn the_main_menu_showroom_route_is_the_hubs_own_showroom_route_from_the_home_screen() {
+fn the_main_menu_showroom_route_runs_the_homes_f1_world_route_then_the_hubs_own_showroom_route() {
     let out = routes(
         &home_with_theatre(),
         Vec::new(),
@@ -564,31 +608,28 @@ fn the_main_menu_showroom_route_is_the_hubs_own_showroom_route_from_the_home_scr
     .unwrap();
     let p = Pkg::parse(&out).unwrap();
     let ours = route_in(&p, "fe_home", SHOWROOM_ROUTE);
+    let stock = route_in(&p, "fe_home", "f1_world");
+    let (ours_steps, stock_steps) = (steps(ours), steps(stock));
     assert_eq!(
-        steps(ours),
-        [
-            "PlayerCard 0",
-            "TransitionScreen out fe_home",
-            "CloseScreen fe_home 2",
-            "OpenScreen fe_showroom 3",
-            "ViewModelCallback fe_showroom 4",
-            "InputState 5",
-            "TransitionScreen in fe_showroom 5",
-            "TriggerSubRoute close theming_overlay_frontend",
-        ],
-        "fe_home's slices stay open, fe_showroom gets its view model callback before input, and the theming overlay closes on its own"
+        ours_steps[..stock_steps.len()],
+        stock_steps[..],
+        "every command of fe_home's own f1_world route runs first, unchanged"
+    );
+    assert_eq!(
+        ours_steps[stock_steps.len()..],
+        ["TriggerSubRoute showroom fe_f1_world 6"],
+        "then the hub's own showroom route is fired once the hub is open"
     );
     let o = ours.o().unwrap();
-    assert_eq!(o.str_at("Dependencies").unwrap(), "6,7,8");
+    assert_eq!(o.str_at("Dependencies").unwrap(), "4,7");
     assert_eq!(o.at("Type").unwrap().as_val().unwrap().as_u32(), Some(1));
     assert_eq!(attr_value(ours, "Destination").as_deref(), Some(SHOWROOM_SCREEN));
     let text = format!("{ours:?}");
     for gone in [
         "theatre_container",
-        F1_WORLD_HUB,
-        "slice_bg_content_underlay",
+        "fe_planes",
         "CloseSlices",
-        "open_no_input",
+        "FrontendSceneSwitch",
     ] {
         assert!(!text.contains(gone), "{gone} in {text}");
     }
@@ -599,6 +640,11 @@ fn the_main_menu_showroom_route_is_the_hubs_own_showroom_route_from_the_home_scr
             "TriggerSubRoute open_no_input theatre_container 5"
         ],
         "the game's own Theatre route stays"
+    );
+    assert_eq!(
+        steps(stock),
+        stock_steps,
+        "fe_home's f1_world route is not touched"
     );
     let twice = routes(
         &out,
@@ -612,13 +658,29 @@ fn the_main_menu_showroom_route_is_the_hubs_own_showroom_route_from_the_home_scr
 }
 
 #[test]
-fn no_showroom_route_is_built_from_the_theatre_when_the_hubs_showroom_route_is_missing_or_changed() {
+fn no_showroom_route_is_built_when_the_hubs_showroom_route_is_missing_or_changed_or_the_home_has_no_f1_world_route()
+ {
     let without_hub = pkg_of(vec![route_group(SHOWROOM_SCREEN, vec![])]);
     for f1_world in [Vec::new(), without_hub, f1_world_with(hub_showroom_route(false))] {
         let out = routes(&home_with_theatre(), Vec::new(), Vec::new(), &f1_world).unwrap();
         assert!(!has_route(&out, "fe_home", SHOWROOM_ROUTE));
         assert!(has_route(&out, "fe_home", "theatre"));
     }
+    let home = pkg_of(vec![route_group(
+        "fe_home",
+        vec![
+            route("options", vec![], "", 0, None),
+            route("theatre", vec![], "", 0, None),
+        ],
+    )]);
+    let out = routes(
+        &home,
+        Vec::new(),
+        Vec::new(),
+        &f1_world_with(hub_showroom_route(true)),
+    )
+    .unwrap();
+    assert!(!has_route(&out, "fe_home", SHOWROOM_ROUTE));
 }
 
 #[test]
@@ -637,6 +699,7 @@ fn the_home_gets_showroom_time_trial_and_grand_prix_routes_copied_from_its_own()
                 route("options", vec![], "", 0, None),
                 route("theatre", vec![], "theatre_container", 0, None),
                 activity,
+                stock_home_f1_world_route(),
             ],
         ),
         route_group("settings_container", vec![]),
@@ -975,6 +1038,40 @@ fn addon_screens_get_route_groups_and_an_open_route_on_their_anchor() {
     );
     assert_eq!(route_ids(group(&p, "settings_container").unwrap()), ["open_ai"]);
     assert!(group(&p, "no_such_anchor").is_none());
+}
+
+#[test]
+fn a_cloned_route_group_opens_the_screen_it_is_given() {
+    let screens = [("ai".to_owned(), "settings_container".to_owned())];
+    let d = routes(
+        &routes_file(),
+        route_groups(&[], &[]),
+        screen_route_groups(&screens),
+        &[],
+    )
+    .unwrap();
+    let clone = |id: &str, of: &str, opens: &str| RouteClone {
+        id: id.into(),
+        clone_of: of.into(),
+        opens: opens.into(),
+    };
+    let known = ["mine".to_owned()];
+    let d = clone_route_groups(&d, &[clone("mine", "ai", "mine")], &known).unwrap();
+    let p = Pkg::parse(&d).unwrap();
+    let mine = group(&p, "mine").expect("cloned group");
+    let base = group(&p, "ai").unwrap();
+    assert_eq!(route_ids(mine), route_ids(base));
+    let text = canonical(mine);
+    assert!(!text.contains("\"ai\"") && text.contains("\"mine\""), "{text}");
+    let err = clone_route_groups(&d, &[clone("x", "no_such_group", "mine")], &known)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no_such_group") && err.contains("ai"), "{err}");
+    let err = clone_route_groups(&d, &[clone("x", "ai", "unknown_screen")], &known)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unknown_screen"), "{err}");
+    assert!(clone_route_groups(&d, &[clone("mine", "ai", "mine")], &known).is_err());
 }
 
 #[test]

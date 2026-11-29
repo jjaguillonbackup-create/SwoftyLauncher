@@ -1,9 +1,11 @@
 // Host unit test for the era picker logic (era_logic.hpp): the box check, the default title and image,
 // the box order, the Time Trial list and car limit, the press guard, the addon row's handle links, the DRS
 // group swap and the restore stack of list cuts. native/test/run_tests.sh era_logic builds and runs it.
+#include "core/apply/content/slices.hpp"
 #include "core/boxes/era_logic.hpp"
 
 #include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -624,6 +626,12 @@ static void continue_tests()
     none.ready = true;
     expect(era::track_missing(none, "game/melbourne").empty() && era::track_missing(none, "game/silverstone").empty(),
            "a stock track loads when the base holds no tracks (no track addon on)");
+    expect(era::track_missing(none, "game/austria_reverse").empty() &&
+               era::track_missing(none, "game/silverstone_reverse").empty() &&
+               era::track_missing(none, "game/zandvoort_reverse").empty(),
+           "a stock reverse layout loads when the base holds no tracks (no track addon on)");
+    expect(era::track_missing(base, "game/austria_reverse").empty(), "a stock reverse layout missing from a built base loads");
+    expect(!era::track_missing(none, "game/monza_reverse").empty(), "a reverse layout the game does not ship still stops");
     expect(!era::track_missing(none, "game/bahrain24").empty(), "a dormant row still stops with no track addon on");
     expect(!era::track_missing(none, "mod.hockenheim/hockenheim").empty(), "an addon track whose addon is off still stops");
     expect(era::track_missing(base, "game/melbourne").empty(), "a stock track missing from a built base loads");
@@ -868,6 +876,57 @@ static void grid_limit_tests()
     expect(resume.get() == 21 && line.find("20 -> 21") != std::string::npos, "a new raise first puts the earlier one back");
     load.restore();
     expect(resume.get() == 20, "the Continue path's put-back restores max_entrants to 20");
+
+    expect(era::grid_raise_cap(0) == 22 && era::grid_raise_cap(20) == 22 && era::grid_raise_cap(22) == 22 &&
+               era::grid_raise_cap(23) == 23 && era::grid_raise_cap(24) == 24 && era::grid_raise_cap(26) == 24,
+           "a package past 22 seats raises the cap to its seats, at most the 24 of My Team's stock grid");
+
+    GridSetup after_2013(22);
+    era::GridLimit sw2010;
+    line = sw2010.raise(after_2013.mem, 24, 24);
+    expect(after_2013.get() == 24 && line.find("22 -> 24 for a list of 24 cars") != std::string::npos &&
+               line.find("clamped") == std::string::npos,
+           "a 24-seat package box raises the 22 a 22-seat package left at boot to 24 (" + line + ")");
+    sw2010.restore();
+    expect(after_2013.get() == 22, "its put-back restores the boot's 22");
+
+    GridSetup boot_24(24);
+    era::GridLimit sw2011;
+    expect(sw2011.raise(boot_24.mem, 24, 24).empty() && boot_24.get() == 24,
+           "a 24-seat package box leaves a boot limit of 24 alone");
+    GridSetup boot_20(20);
+    line = sw2011.raise(boot_20.mem, 24, 24);
+    expect(boot_20.get() == 24 && line.find("20 -> 24") != std::string::npos, "from 20 too");
+    sw2011.restore();
+
+    GridSetup raw(22);
+    era::GridLimit raw_list;
+    expect(raw_list.raise(raw.mem, 24).empty() && raw.get() == 22,
+           "a 24-car list with no content.package stays at the stock 22 cars");
+    GridSetup raw_20(20);
+    line = raw_list.raise(raw_20.mem, 24, 0);
+    expect(raw_20.get() == 22 && line.find("clamped to 22 cars, the stock grid") != std::string::npos,
+           "and is clamped to 22 from 20 (" + line + ")");
+    raw_list.restore();
+
+    GridSetup sw2013(20);
+    era::GridLimit eleven;
+    line = eleven.raise(sw2013.mem, 22, 22);
+    expect(sw2013.get() == 22 && line.find("clamped") == std::string::npos, "a 22-seat package box races its 22 cars");
+    eleven.restore();
+    GridSetup grown(20);
+    line = eleven.raise(grown.mem, 24, 22);
+    expect(grown.get() == 22 && line.find("clamped to 22 cars") != std::string::npos,
+           "a list grown past its 22-seat package keeps the stock 22");
+    eleven.restore();
+
+    GridSetup wide(20);
+    era::GridLimit big;
+    line = big.raise(wide.mem, 26, 26);
+    expect(wide.get() == 24 && line.find("clamped to 24 cars, the stock My Team grid") != std::string::npos,
+           "a 26-seat package box is clamped to the 24 cars of My Team's stock grid (" + line + ")");
+    big.restore();
+    expect(wide.get() == 20, "its put-back restores 20");
 }
 
 static void front_end_leak_tests()
@@ -947,6 +1006,26 @@ int main()
     era::Box image = box("cs_f1_2018", "lng_cs_f1_2018", "#overrides.home_screen.tiles_solo_6x6[f1]");
     expect(era::check(image, have).empty() && era::image_of(image) == "#overrides.home_screen.tiles_solo_6x6[f1]",
            "a given image is kept");
+
+    {
+        namespace sl = swofty_core::apply::content::slices;
+        std::set<std::string> have_slices{"home_screen.tiles_solo_6x6|cs_f1_2018"};
+        era::Box provided = box("cs_f1_2018", "lng_cs_f1_2018", "#overrides.home_screen.tiles_solo_6x6[cs_f1_2018]");
+        expect(sl::missing_slice(era::image_of(provided), have_slices, provided.entrant_list).empty(),
+               "a box image a ui.texture_slice record provides does not warn");
+        era::Box missing = box("cs_f1_2019", "lng_cs_f1_2019", "#overrides.home_screen.tiles_solo_6x6[cs_typo]");
+        std::string why = sl::missing_slice(era::image_of(missing), have_slices, missing.entrant_list);
+        expect(why.find("image slice cs_typo of home_screen.tiles_solo_6x6 is not provided") == 0,
+               "a box image no record provides warns with the slice and array");
+        era::Box plain = box("cs_f1_2020");
+        expect(sl::missing_slice(era::image_of(plain), have_slices, plain.entrant_list).empty(),
+               "a box with no image falls back to its entrant list's stock slice and does not warn");
+        era::Box literal = box("cs_f1_2021", "lng_cs_f1_2021", "art/tile.png");
+        expect(sl::missing_slice(era::image_of(literal), have_slices, literal.entrant_list).empty(),
+               "a plain non-# image is not checked");
+        expect(sl::missing_slice(era::image_of(missing), have_slices, "x", {"cs_typo"}).empty(),
+               "a base package's entrant list name is a stock slice");
+    }
 
     era::Box nul = box("cs_f1_2019");
     nul.title = std::string("lng_a\0b", 7);
@@ -1242,8 +1321,20 @@ int main()
                    "a budget built for the pre-swap list leaves room that the swapped list's 12 cars then overflow");
         }
         era::TtList empty_refs{"ex_empty", false, true, {0x3fff0000u, 0x3fff0000u}};
-        expect(era::time_trial_budget({custom, empty_refs}).dropped.empty() && era::distinct_cars(empty_refs.refs) == 0,
-               "entrants without a vehicle ref (0x3fff) take no slot");
+        expect(era::time_trial_budget({custom, empty_refs}).dropped.empty() && era::distinct_cars(empty_refs.refs) == 2,
+               "entrants without a vehicle ref (0x3fff) each take a slot: the fill makes one vehicle for each");
+        {
+            era::TtList f2{"f2_2024", true, false, std::vector<uint32_t>(20, 0x3fff0000u)};
+            f2.refs.push_back(465u << 16);
+            f2.refs.push_back(466u << 16);
+            auto f2_budget = era::time_trial_budget({f2});
+            expect(f2_budget.cars == 22 && f2_budget.cars + era::TT_OWN_ENTRIES == 26,
+                   "a stock F2 list of 22 cars (20 without a vehicle ref) makes 26 vehicles, as the fill did (not 6)");
+            era::TtList f2_extra{"mb_motorbikes_2025", false, true, refs(59, 11)};
+            auto f2_two = era::time_trial_budget({f2, f2_extra});
+            expect(f2_two.dropped == std::vector<size_t>{1} && f2_two.cars == 22,
+                   "a second list of the F2 leaderboard that would pass the 26 vehicles is left out");
+        }
         std::string bl = era::time_trial_budget_line({custom, f1_2025, bdx}, with_2012, 0);
         expect(bl == "the Time Trial session's list f1_custom_team (leaderboard 0, f1) draws 11 cars from 2 list(s) of its "
                      "leaderboard; "

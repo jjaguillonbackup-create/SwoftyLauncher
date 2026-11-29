@@ -59,6 +59,7 @@ void on_reset(ResetFn fn);
 void on_render_targets(RenderTargetsFn fn);
 void on_create_rtv(RtvFn fn);
 void on_unread_queue(UnreadQueueFn fn);
+void list_observer_setup();
 
 // Whether a swapchain whose present queue cannot be read waits for a direct queue to execute command lists.
 bool learning(void *sc);
@@ -91,8 +92,9 @@ struct ProbeScope {
 // or an export did not hook; logged once.
 bool arm_on_worker(void (*block)(), bool early);
 
-// Called from the ExitProcess hook: while the arm still runs on its worker, waits for it (at most the gate's cap), so
-// the process does not end with the worker inside D3D12 device creation and its locks held.
+// Called from the ExitProcess hook: while the arm still runs on its worker, waits for it (at most the gate's cap)
+// through the factory hooks it takes out after the gate opens, so the process does not end with the worker inside
+// D3D12 device creation or a hook removal and its locks held.
 void wait_arm_before_exit();
 
 // The caller of the creation export this thread is inside, when the arm's gate hook is in front of the hook asking;

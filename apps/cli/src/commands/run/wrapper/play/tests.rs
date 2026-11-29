@@ -99,3 +99,87 @@ fn a_game_ended_by_a_signal_has_no_exit_code_and_says_why() {
         "the game's process was ended by signal 9, which leaves no exit code"
     );
 }
+
+#[test]
+fn the_ea_session_env_file_carries_the_launcher_saves_switch() {
+    use swofty_core::saves::launcher::OFF_ENV;
+    let root = session_dir("ea-launcher-saves-off");
+    let dir = root.join("game");
+    std::fs::write(dir.join(GAME_EXE), "exe").unwrap();
+    let g = Game {
+        identity: swofty_core::game_folder::baseline::Identity::detect(&dir, Some(1)).unwrap(),
+        dir,
+        user_reg: None,
+    };
+    let store = Store::new(root.join("data"));
+    let session = root.join("session");
+    std::fs::create_dir_all(&session).unwrap();
+    let file = |config: &Config, request: &LaunchRequest| {
+        let env = game_env(&store, config, request, &g, &session, false, false).unwrap();
+        session_env::Contents::new(&request.id, 1_700_000_000, &env, &config.launch.env)
+    };
+    let once = LaunchRequest {
+        id: "once".into(),
+        steam_saves_once: true,
+        ..Default::default()
+    };
+    let config = Config::default();
+    assert_eq!(
+        file(&config, &once).env.get(OFF_ENV).map(String::as_str),
+        Some("off")
+    );
+    let mut off = Config::default();
+    off.launch.env.insert(OFF_ENV.to_owned(), "off".to_owned());
+    assert_eq!(
+        file(&off, &LaunchRequest::default())
+            .env
+            .get(OFF_ENV)
+            .map(String::as_str),
+        Some("off")
+    );
+    if std::env::var_os(OFF_ENV).is_none() {
+        assert_eq!(file(&config, &LaunchRequest::default()).env.get(OFF_ENV), None);
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_game_the_session_closed_for_an_ea_update_ends_stopped_and_is_no_failed_launch() {
+    use swofty_core::diagnostics::launch;
+    use swofty_core::session::{Ending, SessionRecord};
+    let root = session_dir("ea-updated-end");
+    let game = root.join("game");
+    let store = Store::new(root.join("data"));
+    let dir = root.join("session");
+    std::fs::create_dir_all(&dir).unwrap();
+    let played = Played {
+        code: Some(0),
+        unread: String::new(),
+        via_ea: true,
+        closed: Some(crate::stores::ea::CLOSED),
+    };
+    assert_eq!(
+        end_session(&store, &game, &dir, played, SystemTime::now(), None).unwrap(),
+        0
+    );
+    let end = SessionRecord::read(&dir).end.unwrap();
+    assert_eq!(end.end, Ending::Stopped);
+    assert!(
+        end.reason.starts_with(crate::stores::ea::CLOSED),
+        "{}",
+        end.reason
+    );
+    assert_eq!(launch::Failure::read(&store.root), None);
+    let quit = Played {
+        code: Some(0),
+        unread: String::new(),
+        via_ea: true,
+        closed: None,
+    };
+    end_session(&store, &game, &dir, quit, SystemTime::now(), None).unwrap();
+    assert!(
+        launch::Failure::read(&store.root).is_some(),
+        "an early clean exit is a failed launch"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}

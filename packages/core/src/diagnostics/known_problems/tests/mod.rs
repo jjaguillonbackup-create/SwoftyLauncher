@@ -7,12 +7,19 @@ mod graphics;
 mod hang;
 mod hooks;
 mod logos;
+mod long_log;
 mod memory;
+mod overlay_rival;
+mod render_slots;
+mod saves;
+mod session_exit;
 mod slow_init;
 mod stall;
+mod startup;
 mod stuck;
 mod system;
 mod tyres;
+mod withdrawn;
 
 use std::collections::{BTreeMap, BTreeSet};
 

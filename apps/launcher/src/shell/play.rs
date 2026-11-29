@@ -19,16 +19,21 @@ use super::probe::GameWatch;
 use super::{PlayState, Seen, Shell};
 use swofty_i18n::{tr, trf, trn};
 
+/// The profile a launch plays: the room's when the room names one, else the active one.
+pub(crate) fn played_profile<'a>(room: Option<&'a RoomLaunch>, active: &'a str) -> &'a str {
+    room.and_then(|r| r.profile.as_deref()).unwrap_or(active)
+}
+
 #[derive(Default)]
 pub(crate) struct Launching {
     pub(crate) launch: Option<Launch>,
     pub(crate) notice: Option<String>,
-    pub(crate) play_anyway: bool,
     pub(crate) play_pending: play_checks::Pending,
     pub(crate) restoring: bool,
     pub(crate) cancelling: bool,
     pub(crate) game_edited: Option<Edited>,
     pub(crate) steam_saves_once: bool,
+    pub(crate) rtss_ack_once: bool,
 }
 
 /// What a Play press came to once its checks passed or stopped it.
@@ -97,6 +102,17 @@ impl Launching {
         };
         self.launch = None;
         Some(failed)
+    }
+
+    /// The HUD customisation warning of the build this launch made, once the game shows up, unless the
+    /// Play press already showed it.
+    pub(crate) fn hud_editor_warning(&mut self, store: &Store) -> Option<String> {
+        let launch = self.launch.as_mut().filter(|l| l.saw_game && !l.hud_checked)?;
+        launch.hud_checked = true;
+        play_checks::fresh_hud_editor(
+            swofty_core::profile::conflicts::last(store, &launch.profile),
+            launch.at,
+        )
     }
 
     /// Clears a pending cancel once the build it waited for is gone. True when it just settled.
@@ -205,12 +221,17 @@ pub(crate) enum Step {
     ConfirmOffline,
     FirstLaunch,
     Stop(String),
-    ConfirmRows(String),
+    Rtss,
     Launch,
 }
 
 impl Step {
-    pub(crate) fn of(stale: bool, gate: play_checks::Gate, verdict: play_checks::Verdict) -> Self {
+    pub(crate) fn of(
+        stale: bool,
+        gate: play_checks::Gate,
+        verdict: play_checks::Verdict,
+        rtss: bool,
+    ) -> Self {
         if stale {
             return Self::Dropped;
         }
@@ -227,9 +248,9 @@ impl Step {
             return Self::FirstLaunch;
         }
         match verdict {
+            play_checks::Verdict::Go if rtss => Self::Rtss,
             play_checks::Verdict::Go => Self::Launch,
             play_checks::Verdict::Stop(stop) => Self::Stop(stop),
-            play_checks::Verdict::Confirm(text) => Self::ConfirmRows(text),
         }
     }
 
@@ -237,7 +258,7 @@ impl Step {
     pub(crate) fn played(&self) -> Option<Played> {
         match self {
             Self::Dropped | Self::AdminNeeded | Self::Setup | Self::Stop(_) => Some(Played::Stopped),
-            Self::ConfirmOffline | Self::FirstLaunch | Self::ConfirmRows(_) => Some(Played::Asking),
+            Self::ConfirmOffline | Self::FirstLaunch | Self::Rtss => Some(Played::Asking),
             Self::Launch => None,
         }
     }
@@ -245,7 +266,7 @@ impl Step {
     /// Past the gate: the last launch's notice, blocked files and crash are cleared and the checks'
     /// notes shown.
     pub(crate) fn clears(&self) -> bool {
-        matches!(self, Self::Stop(_) | Self::ConfirmRows(_) | Self::Launch)
+        matches!(self, Self::Stop(_) | Self::Launch)
     }
 }
 
@@ -257,7 +278,7 @@ pub(crate) enum Prompt {
     Setup,
     ConfirmOffline,
     FirstLaunch,
-    ConfirmRows(String),
+    Rtss(Vec<String>),
     Notice(Notification),
     Damaged(Damaged),
 }
@@ -334,7 +355,7 @@ impl PromptHost<Launching> for Shell {
             Prompt::Setup => self.open_setup(window, cx),
             Prompt::ConfirmOffline => self.confirm_offline_play(window, cx),
             Prompt::FirstLaunch => self.first_launch_notice(window, cx),
-            Prompt::ConfirmRows(text) => self.confirm_missing_rows(text, window, cx),
+            Prompt::Rtss(addons) => self.rtss_warning(addons, window, cx),
             Prompt::Notice(note) => window.notify(note, cx),
             Prompt::Damaged(d) => {
                 let note = self.damaged_notification(&d, cx);
@@ -381,15 +402,16 @@ impl Launching {
         let Some(generation) = launching.play_pending.begin() else {
             return false;
         };
+        let profile = played_profile(room.as_ref(), needs.profile);
         let inputs = play_checks::Inputs {
             store: needs.store.clone(),
-            profile: needs.profile.to_owned(),
+            profile: profile.to_owned(),
             game: install.dir.clone(),
             build_id: install.build_id,
-            anyway: std::mem::take(&mut launching.play_anyway),
         };
         // This press's ask only: a dialog, a cancel or a stale result must not hand it to the next Play.
         let steam_saves_once = std::mem::take(&mut launching.steam_saves_once);
+        let rtss_ack = std::mem::take(&mut launching.rtss_ack_once);
         cx.notify();
         let is_room = room.is_some();
         cx.spawn_in(window, async move |this, cx| {
@@ -401,7 +423,7 @@ impl Launching {
                 if !host.split().0.play_pending.finish(generation) {
                     return;
                 }
-                let played = Self::play_checked(host, checked, room, steam_saves_once, window, cx);
+                let played = Self::play_checked(host, checked, room, steam_saves_once, rtss_ack, window, cx);
                 if is_room && played != Played::Asking {
                     host.changed(PlayChange::RoomLaunched(played == Played::Started), cx);
                 }
@@ -418,6 +440,7 @@ impl Launching {
         checked: play_checks::Checked,
         room: Option<RoomLaunch>,
         steam_saves_once: bool,
+        rtss_ack: bool,
         window: &mut Window,
         cx: &mut Context<H>,
     ) -> Played {
@@ -426,9 +449,11 @@ impl Launching {
             crate::app::app_log::note(line);
         }
         let (launching, needs) = host.split();
-        let stale = needs.profile != checked.profile
+        let hud_noted = checked.hud_noted;
+        let stale = played_profile(room.as_ref(), needs.profile) != checked.profile
             || needs.game.install.as_ref().map(|i| &i.dir) != Some(&checked.game);
-        let step = Step::of(stale, checked.gate, checked.verdict);
+        let rtss = if rtss_ack { Vec::new() } else { checked.rtss };
+        let step = Step::of(stale, checked.gate, checked.verdict, !rtss.is_empty());
         let Some(install) = needs.game.install.clone().filter(|_| step != Step::Dropped) else {
             crate::app::app_log::note("[play] dropped: the profile or game copy changed during the checks");
             return Played::Stopped;
@@ -450,11 +475,12 @@ impl Launching {
             Step::Setup => Some(Prompt::Setup),
             Step::ConfirmOffline => Some(Prompt::ConfirmOffline),
             Step::FirstLaunch => Some(Prompt::FirstLaunch),
+            Step::Rtss => Some(Prompt::Rtss(rtss)),
             Step::Stop(stop) => {
+                crate::app::app_log::scrubbed(&format!("[play] stopped: {stop}"));
                 launching.notice = Some(stop);
                 None
             }
-            Step::ConfirmRows(text) => Some(Prompt::ConfirmRows(text)),
             Step::Dropped | Step::Launch => None,
         };
         for note in &notes {
@@ -496,7 +522,7 @@ impl Launching {
         });
         match Launch::start(
             needs.store,
-            needs.profile,
+            played_profile(room.as_ref(), needs.profile),
             &install,
             needs.mode,
             armed.as_deref(),
@@ -504,7 +530,8 @@ impl Launching {
             room.as_ref().map(|r| r.direct_start.as_str()),
             steam_saves_once,
         ) {
-            Ok(l) => {
+            Ok(mut l) => {
+                l.hud_checked = hud_noted;
                 launching.launch = Some(l);
                 Played::Started
             }
@@ -624,6 +651,23 @@ mod tests {
     use swofty_core::install::Source;
 
     use super::{Launching, Played, Press, Step};
+
+    #[test]
+    fn a_room_launch_plays_the_room_profile_and_others_the_active_one() {
+        use crate::features::multiplayer::RoomLaunch;
+        let room = RoomLaunch {
+            row_ids: None,
+            profile: Some("-room".into()),
+            direct_start: "lobby".into(),
+        };
+        assert_eq!(super::played_profile(Some(&room), "mine"), "-room");
+        let hosting = RoomLaunch {
+            profile: None,
+            ..room
+        };
+        assert_eq!(super::played_profile(Some(&hosting), "mine"), "mine");
+        assert_eq!(super::played_profile(None, "mine"), "mine");
+    }
     use crate::services::game::{Copies, Install, Owner};
     use crate::services::play_checks::{Gate, Verdict};
     use crate::shell::PlayState;
@@ -729,7 +773,7 @@ mod tests {
 
     #[test]
     fn checks_that_pass_launch_the_game() {
-        let step = Step::of(false, PASSED, Verdict::Go);
+        let step = Step::of(false, PASSED, Verdict::Go, false);
         assert_eq!(step, Step::Launch);
         assert_eq!(step.played(), None);
         assert!(step.clears());
@@ -741,7 +785,7 @@ mod tests {
             write_blocked: true,
             ..PASSED
         };
-        let step = Step::of(true, blocked, Verdict::Go);
+        let step = Step::of(true, blocked, Verdict::Go, false);
         assert_eq!(step, Step::Dropped);
         assert_eq!(step.played(), Some(Played::Stopped));
         assert!(!step.clears());
@@ -755,7 +799,7 @@ mod tests {
             offline_accepted: false,
             first_launch: true,
         };
-        let step = Step::of(false, gate, Verdict::Stop("no".into()));
+        let step = Step::of(false, gate, Verdict::Stop("no".into()), false);
         assert_eq!(step, Step::AdminNeeded);
         assert_eq!(step.played(), Some(Played::Stopped));
         assert!(!step.clears());
@@ -768,7 +812,7 @@ mod tests {
             offline_accepted: false,
             ..PASSED
         };
-        let step = Step::of(false, gate, Verdict::Go);
+        let step = Step::of(false, gate, Verdict::Go, false);
         assert_eq!(step, Step::Setup);
         assert_eq!(step.played(), Some(Played::Stopped));
         assert!(!step.clears());
@@ -781,12 +825,12 @@ mod tests {
             first_launch: true,
             ..PASSED
         };
-        assert_eq!(Step::of(false, offline, Verdict::Go), Step::ConfirmOffline);
+        assert_eq!(Step::of(false, offline, Verdict::Go, false), Step::ConfirmOffline);
         let first = Gate {
             first_launch: true,
             ..PASSED
         };
-        assert_eq!(Step::of(false, first, Verdict::Go), Step::FirstLaunch);
+        assert_eq!(Step::of(false, first, Verdict::Go, false), Step::FirstLaunch);
         for step in [Step::ConfirmOffline, Step::FirstLaunch] {
             assert_eq!(step.played(), Some(Played::Asking));
             assert!(!step.clears());
@@ -794,18 +838,23 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_verdict_shows_its_reason_on_the_play_bar() {
-        let step = Step::of(false, PASSED, Verdict::Stop("a mod is broken".into()));
-        assert_eq!(step, Step::Stop("a mod is broken".into()));
-        assert_eq!(step.played(), Some(Played::Stopped));
-        assert!(step.clears());
+    fn rtss_with_an_overlay_addon_asks_before_launching_but_never_over_a_stop() {
+        let step = Step::of(false, PASSED, Verdict::Go, true);
+        assert_eq!(step, Step::Rtss);
+        assert_eq!(step.played(), Some(Played::Asking));
+        assert!(!step.clears());
+        assert_eq!(Step::of(false, PASSED, Verdict::Go, false), Step::Launch);
+        assert_eq!(
+            Step::of(false, PASSED, Verdict::Stop("no".into()), true),
+            Step::Stop("no".into())
+        );
     }
 
     #[test]
-    fn missing_rows_ask_before_launching() {
-        let step = Step::of(false, PASSED, Verdict::Confirm("2 rows are missing".into()));
-        assert_eq!(step, Step::ConfirmRows("2 rows are missing".into()));
-        assert_eq!(step.played(), Some(Played::Asking));
+    fn a_stop_verdict_shows_its_reason_on_the_play_bar() {
+        let step = Step::of(false, PASSED, Verdict::Stop("a mod is broken".into()), false);
+        assert_eq!(step, Step::Stop("a mod is broken".into()));
+        assert_eq!(step.played(), Some(Played::Stopped));
         assert!(step.clears());
     }
 

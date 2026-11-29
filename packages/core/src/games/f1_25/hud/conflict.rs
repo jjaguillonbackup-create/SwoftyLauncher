@@ -64,13 +64,6 @@ pub enum Kind {
         have: Setting,
         want: Setting,
     },
-    /// A template node under a screen's parent that the game's template has not got already shows
-    /// and hides the stock board the screen's records mask: another addon replaces the same board.
-    Board {
-        screen: String,
-        element: String,
-        node: String,
-    },
     /// A template node the game's template has not got already shows and hides a stock element a
     /// record's `stock_nodes` or `restyle` hides.
     Shown {
@@ -78,6 +71,20 @@ pub enum Kind {
         scene: String,
         node: String,
     },
+    /// The screen records' board on `screen` takes the screen's UI tree past the slots the game can
+    /// index (`walk.rs`): `instances` host scenes (the bare cap and each record's own host) of
+    /// `board` slots between them, about `slots` in the tree. No other addon's change is involved;
+    /// `off` are the addons that bring it inside on their own.
+    Walk {
+        screen: String,
+        board: usize,
+        instances: usize,
+        slots: usize,
+        off: Vec<String>,
+    },
+    /// The anim string table of `scene`, sorted, ends at `last`, past every name a record can add:
+    /// another addon's copy of the scene added anim names of its own.
+    Clips { scene: String, last: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,8 +108,8 @@ impl Conflict {
     /// The template node of another addon that holds the other claim.
     pub fn node(&self) -> Option<&str> {
         match &self.kind {
-            Kind::Board { node, .. } | Kind::Shown { node, .. } => Some(node),
-            Kind::Preview { .. } => None,
+            Kind::Shown { node, .. } => Some(node),
+            Kind::Preview { .. } | Kind::Walk { .. } | Kind::Clips { .. } => None,
         }
     }
 
@@ -115,13 +122,26 @@ impl Conflict {
                 have.words(element),
                 want.words(element)
             ),
-            Kind::Board { screen, .. } => format!(
-                "{theirs} and {ours} both replace {}, and only one of them can switch the game's own list off",
-                screens::board_of(screen),
-            ),
             Kind::Shown { element, scene, .. } => format!(
                 "{theirs} and {ours} both show and hide {element} of {}",
                 short(scene)
+            ),
+            Kind::Walk { screen, slots, .. } => format!(
+                "{ours} {} {} too big for the game: about {slots} of the {} slots one screen can hold, and the game can close as soon as it shows it",
+                if self.addons.len() > 1 {
+                    "together make"
+                } else {
+                    "makes"
+                },
+                screens::board_of(screen),
+                super::walk::SLOT_LIMIT
+            ),
+            Kind::Clips { scene, .. } => format!(
+                "{theirs} and {ours} both animate {}, and {theirs}'s animation names leave none after them for {ours}",
+                match shown_on(&uipre_of(scene)) {
+                    part if part.ends_with(".uipre") => short(scene).to_owned(),
+                    part => part,
+                }
             ),
         }
     }
@@ -130,10 +150,11 @@ impl Conflict {
     pub fn detail(&self, theirs: &str) -> String {
         match &self.kind {
             Kind::Preview { .. } => format!("{} from {theirs}", short(&self.resource)),
-            Kind::Board { element, node, .. } => {
-                format!("{theirs}'s template node {node} already shows and hides {element}")
-            }
             Kind::Shown { node, .. } => format!("{theirs}'s template node {node}"),
+            Kind::Walk { board, instances, .. } => {
+                format!("the board holds {instances} host scenes, {board} walk slots in all")
+            }
+            Kind::Clips { last, .. } => format!("{theirs}'s anim string table ends at {last}"),
         }
     }
 }
@@ -374,24 +395,6 @@ mod tests {
 
     #[test]
     fn a_conflict_says_both_sides_and_what_they_claim() {
-        let board = Conflict {
-            resource: super::super::dials::TEMPLATE.to_owned(),
-            addons: vec!["pablo.tv-timing-tower".to_owned()],
-            kind: Kind::Board {
-                screen: "standings".into(),
-                element: "mask".into(),
-                node: format!("{PARENT}.tt_ctl.tt_mask"),
-            },
-        };
-        assert_eq!(board.node(), Some(format!("{PARENT}.tt_ctl.tt_mask").as_str()));
-        assert_eq!(
-            board.text("TV Timing Tower", "Project Halo"),
-            "Project Halo and TV Timing Tower both replace the Track Position list, and only one of them can switch the game's own list off"
-        );
-        assert_eq!(
-            board.detail("Project Halo"),
-            format!("Project Halo's template node {PARENT}.tt_ctl.tt_mask already shows and hides mask")
-        );
         let shown = Conflict {
             resource: super::super::dials::TEMPLATE.to_owned(),
             addons: vec![],

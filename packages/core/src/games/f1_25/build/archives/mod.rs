@@ -88,6 +88,15 @@ impl Pipeline<'_, '_> {
             puts: &puts,
             run,
         };
+        if !inputs.hud_slots.is_empty() {
+            let base = |rel: &str| bases.path(rel);
+            let cache = |addon: &str| run.store.addon_cache_dir(addon);
+            let (ops, lines) = crate::hud::slots::ops(&inputs.hud_slots, &base, &cache)?;
+            self.built
+                .lines
+                .extend(lines.into_iter().map(|l| format!("hud slot: {l}")));
+            erp_ops.splice(0..0, ops);
+        }
         if !inputs.hud_inputs.is_empty() {
             let ops = crate::diagnostics::phases::time_part("build.apply.hud", || {
                 self.compose_hud(inputs, &bases, &erp_ops)
@@ -157,18 +166,31 @@ impl Pipeline<'_, '_> {
         let (store, game) = (run.store, run.game);
         let packer = self.run.eager_packer();
         let Self { built, session, .. } = self;
-        let hud_inputs = &inputs.hud_inputs;
+        let (hud_inputs, shared) = crate::hud::shared_records(inputs.hud_inputs.clone())?;
+        built.lines.extend(shared.iter().map(|l| format!("hud: {l}")));
+        let hud_inputs = &hud_inputs;
         let stock = crate::hud::GameStock::with_baseline(&game.dir, &store.root)
             .unwrap_or_else(|_| crate::hud::GameStock::new(&game.dir));
         let base = |rel: &str| bases.path(rel);
         let resolve = |rel: &str| run.original(rel);
         let name = |origin: &str| run.origin_name(origin);
+        let required = |id: &str| {
+            run.order
+                .iter()
+                .filter_map(|o| run.addons.get(o))
+                .any(|m| m.id != id && m.requires.iter().any(|r| r.id == id))
+        };
         let mfd_rows = match inputs.menus {
             true => crate::ui::mfd_rows(session),
             false => Vec::new(),
         };
         let page = crate::ui::mfd_page_rows(&mfd_rows);
         let mfd_edit = |data: &[u8]| crate::ui::mfd::templates(data, &page);
+        let gate = |data: &[u8]| crate::ui::patch::persistent_gate(data);
+        let menus = inputs.menus;
+        let screen_edit = |res: &str| {
+            (menus && res == crate::ui::PERSISTENT_UI).then_some(&gate as crate::hud::TemplateBase)
+        };
         let put_names: Vec<String> = bases.puts.keys().cloned().collect();
         let composed = crate::hud::integrate::compose_in_build(
             &crate::hud::integrate::Context {
@@ -178,11 +200,13 @@ impl Pipeline<'_, '_> {
                 baseline: &resolve,
                 puts: &put_names,
                 name: &name,
+                required: &required,
                 packer: &packer,
             },
             erp_ops,
             hud_inputs,
             (!page.is_empty()).then_some(&mfd_edit as crate::hud::TemplateBase),
+            Some(&screen_edit),
         )?;
         let owner = hud_inputs[0].addon.clone();
         composed
@@ -192,6 +216,7 @@ impl Pipeline<'_, '_> {
             .lines
             .extend(composed.lines.iter().map(|l| format!("hud: {l}")));
         built.warnings.extend(composed.warnings);
+        built.report.hud_editor = composed.editor;
         Ok(composed.ops)
     }
 

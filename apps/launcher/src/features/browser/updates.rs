@@ -67,6 +67,7 @@ pub(super) fn update_identity(update: &Update) -> Addon {
         downloads: 0,
         downloads_30d: 0,
         stars: 0,
+        level_content: false,
         trend: None,
         created_at: String::new(),
         updated_at: String::new(),
@@ -128,7 +129,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn updating_addons(&self) -> bool {
+    pub(crate) fn updating_addons(&self) -> bool {
         self.browser.batch.as_ref().is_some_and(|b| !b.left.is_empty())
     }
 

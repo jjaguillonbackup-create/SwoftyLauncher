@@ -1127,6 +1127,9 @@
   "Ne_Parse_Long": {
    "match": "0x3db14f3"
   },
+  "Ne_PhysUpdateStage_FinishStepNotifyBodies": {
+   "match": "0x40b62a0"
+  },
   "Ne_Play_FullscreenVideo": {
    "match": "0x4162040"
   },
@@ -2287,6 +2290,30 @@
   },
   "site_Game_SwapTyres_TeamRecord": {
    "match": "0x27df1a"
+  },
+  "site_Sess_MarshalLights_PrevLightLoad": {
+   "match": "0x2c6ac82"
+  },
+  "site_Sess_MarshalLights_WalkDone": {
+   "match": "0x2c6af93"
+  },
+  "Ne_AnimPacketB1_Sample": {
+   "match": "0x3a267c0"
+  },
+  "Ne_AnimPacketB4_Sample": {
+   "match": "0x3a26e0e"
+  },
+  "Ne_AnimPacketL1_Sample": {
+   "match": "0x3a27540"
+  },
+  "Ne_AnimPacketL3_SampleTrack": {
+   "match": "0x3a27ec0"
+  },
+  "Ne_AnimPacketL4_SampleTrack": {
+   "match": "0x3a28b20"
+  },
+  "Ne_AnimPacketS4_SampleTrack": {
+   "match": "0x3a28f50"
   }
  },
  "unresolvable": {

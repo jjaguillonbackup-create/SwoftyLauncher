@@ -1,4 +1,5 @@
 #include "core/apply/tracks/box.hpp"
+#include "core/apply/content/appliers.hpp"
 
 #include "core/boxes/era_logic.hpp"
 #include "core/apply/content/gvdb.hpp"
@@ -146,6 +147,14 @@ const Facts &facts()
     return f;
 }
 
+bool any_track_video()
+{
+    for (auto &[code, t] : facts().tracks)
+        if (!t.video.empty())
+            return true;
+    return false;
+}
+
 int setup_mode_stat(const std::string &setup_mode) { return setup_mode_stat_of(db_cell_read(), setup_mode); }
 
 BoxInfo box_info(registry::Store &store, const std::string &package, const std::string &entrant_list)
@@ -182,7 +191,7 @@ BoxInfo box_info(registry::Store &store, const std::string &package, const std::
             return nullptr;
         return &keep.emplace(key, std::move(rec.value)).first->second;
     };
-    return box_from_package(package, r.value, lookup, db_read());
+    return box_from_package(package, r.value, lookup, db_read(), content::box_world_tracks);
 }
 
 Entries box_entries(registry::Store &store, const std::vector<std::string> &chain)

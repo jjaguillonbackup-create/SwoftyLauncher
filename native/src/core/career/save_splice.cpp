@@ -10,6 +10,7 @@
 #include <swofty/mem.hpp>
 #include <swofty/mixin.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -60,6 +61,10 @@
 // Career saves: the splice also fires career.saving at site_Game_SaveData_ContainersCount and career.saved at
 // site_Game_SaveData_ContainersDone (a separate mixin; a good result in [r12]) for the root (career_saves.cpp).
 //
+// Only the profile's root: the game's other saves (the race highlights, savegame@highlights000) have a root of the same
+// class. A load or save of another root gets no kept containers, no career events and no plain store generation, and leaves
+// the kept store as it is (sp::ProfileRoot).
+//
 // SWOFTY_SAVE_SPLICE=0 turns it off.
 
 namespace career::save_data {
@@ -92,6 +97,7 @@ constexpr int WRITE_FAILED = 0x58;
 constinit swofty_core::guards::LogFirst<1> pool_line;
 sp::Store store;
 sp::Owed owed;
+sp::ProfileRoot profile_root;
 uint32_t loads = 0;
 
 // ---- W4 career snapshots (native/src/core/career/snapshots/): the core's own swofty_registry entry rides in
@@ -169,6 +175,47 @@ constexpr runtime::build_proof::Proof BAG_LAYOUT{"the save root's child table an
 constexpr runtime::build_proof::Gate BAG_GATE{"the plain store's registered containers", &BAG_LAYOUT};
 
 bool bag_proven() { return runtime::holds(BAG_GATE); }
+
+bool profile_load(uintptr_t self)
+{
+    bool has = career::save_data::registered_child(self, sp::PROFILE_CHILD) != 0;
+    bool profile;
+    {
+        std::lock_guard<std::mutex> g(hooks.lock);
+        profile = profile_root.at_load(self, has);
+    }
+    if (!profile)
+        swofty::log("[saves] a save other than the profile loads (its root has no %s); the save splice and the plain store "
+                    "leave it alone",
+                    sp::PROFILE_CHILD);
+    return profile;
+}
+
+bool profile_save(uintptr_t self, bool names_ok, const std::vector<std::string> &registered)
+{
+    bool has = names_ok ? std::find(registered.begin(), registered.end(), sp::PROFILE_CHILD) != registered.end()
+                        : career::save_data::registered_child(self, sp::PROFILE_CHILD) != 0;
+    bool profile;
+    {
+        std::lock_guard<std::mutex> g(hooks.lock);
+        profile = profile_root.at_save(self, has);
+    }
+    if (!profile) {
+        std::string what = names_ok && !registered.empty() ? "its root registers " + std::to_string(registered.size()) +
+                                                                 " container(s): " + registered.front()
+                                                           : std::string("its root's children are not readable");
+        swofty::log("[saves] a save other than the profile (%s): no kept save containers, career events or plain store "
+                    "generation for it",
+                    what.c_str());
+    }
+    return profile;
+}
+
+bool saving_profile(uintptr_t self)
+{
+    std::lock_guard<std::mutex> g(hooks.lock);
+    return profile_root.is(self);
+}
 
 bool env_on(const char *name)
 {
@@ -273,17 +320,17 @@ std::vector<plain::Body> plain_bodies(bool at_save, const std::map<std::string, 
     return out;
 }
 
-void log_load(const std::vector<cs::SlotRead> &reads, const std::vector<Manager> &seen, bool ok)
+void log_load(const std::vector<cs::SlotRead> &reads, const std::vector<Manager> &seen, const int *result)
 {
+    const bool ok = result && *result == 0;
     unsigned n;
     {
         std::lock_guard<std::mutex> g(hooks.lock);
         n = loads;
     }
-    std::string file = runtime::save_sandbox_file();
-    swofty::log("[saves] profile load %u: %s from %s; %s", n, ok ? "read" : "FAILED to read",
-                runtime::save_sandbox_source().c_str(),
-                file.empty() ? "save file not observed (Steam reads it natively)" : file.c_str());
+    std::string failed = "FAILED to read (the game's load returned " + (result ? std::to_string(*result) : "nothing") + ")";
+    swofty::log("[saves] profile load %u: %s from %s; %s", n, ok ? "read" : failed.c_str(),
+                runtime::save_sandbox_source().c_str(), runtime::save_sandbox_file().c_str());
     if (!hooks.load_slot_manager) {
         swofty::log("[saves] profile load %u: career slots are not read on this build", n);
         return;
@@ -684,7 +731,7 @@ void fix_registered(void *root, void *root_bag, uint8_t reset_on_error, uint64_t
 
 int *deserialise_entry(void *self, int *result, void *bag, uint8_t reset_on_error, uint64_t groups)
 {
-    bool root = is_root(reinterpret_cast<uintptr_t>(self));
+    bool root = is_root(reinterpret_cast<uintptr_t>(self)) && profile_load(reinterpret_cast<uintptr_t>(self));
     int depth = ++load_depth;
     if (root) {
         std::lock_guard<std::mutex> g(hooks.lock);
@@ -771,7 +818,7 @@ int *deserialise_entry(void *self, int *result, void *bag, uint8_t reset_on_erro
         }
         if (report)
             runtime::career_saves_listed(reads, true, true);
-        log_load(reads, seen, r && *r == 0);
+        log_load(reads, seen, r);
         runtime::direct_start_profile_loaded(r && *r == 0);
         // W4: the swofty_registry body this load kept, for the career snapshots.
         std::vector<uint8_t> entry;
@@ -834,6 +881,11 @@ void unclaimed_entry(SwoftyContext *c)
 {
     if (!hooks.live() || !is_root(c->rdi))
         return;
+    {
+        std::lock_guard<std::mutex> g(hooks.lock);
+        if (!in_root_load || !profile_root.is(c->rdi))
+            return;
+    }
     uintptr_t slot = 0;
     void *prop = nullptr;
     std::string why, name;
@@ -850,6 +902,13 @@ void unclaimed_entry(SwoftyContext *c)
             why = "its name does not resolve";
             ok = false;
         }
+    }
+    if (ok && name == sp::HIGHLIGHTS_CHILD) {
+        std::lock_guard<std::mutex> g(hooks.lock);
+        swofty::log("[saves] profile load %u: left out %s, the race highlights save's own container, which an older core "
+                    "copied into the profile; the game drops it and the highlights save keeps its own",
+                    loads, name.c_str());
+        return;
     }
     ok = ok && encode(bag, bytes, why);
     std::lock_guard<std::mutex> g(hooks.lock);
@@ -892,7 +951,7 @@ struct Tee {
     void *stream = nullptr;
     void **original = nullptr;
     void *write = nullptr, *write_length = nullptr;
-    std::vector<uint8_t> bytes;
+    sp::TeeBuffer buffer{TEE_MAX};
 };
 Tee tee;
 void *tee_vtable[TEE_SLOTS];
@@ -900,12 +959,8 @@ void *tee_vtable[TEE_SLOTS];
 int tee_write(void *stream, const void *data, uint64_t size)
 {
     int r = reinterpret_cast<Write_t>(tee.write)(stream, data, size);
-    if (!r && !tee.in_length) {
-        if (tee.bytes.size() + size > TEE_MAX)
-            tee.overflow = true;
-        else
-            tee.bytes.insert(tee.bytes.end(), static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size);
-    }
+    if (!r && !tee.in_length)
+        tee.buffer.append(static_cast<const uint8_t *>(data), size);
     return r;
 }
 
@@ -915,7 +970,7 @@ int tee_write_length(void *stream, uint32_t length)
     int r = reinterpret_cast<WriteLength_t>(tee.write_length)(stream, length);
     tee.in_length = false;
     if (!r)
-        tee.bytes.push_back(uint8_t(length));
+        tee.buffer.push(uint8_t(length));
     return r;
 }
 
@@ -932,8 +987,8 @@ void tee_stop()
 void tee_start(void *stream)
 {
     tee_stop();
-    tee.bytes.clear();
-    tee.overflow = false, tee.in_length = false;
+    tee.buffer.clear();
+    tee.in_length = false;
     saved_caps.clear();
     saved_caps_ok = false;
     uintptr_t vt = 0;
@@ -969,12 +1024,14 @@ void tee_finish()
     }
     std::vector<bs::Entry> parts;
     std::string why;
-    if (tee.overflow)
+    if (tee.buffer.no_memory())
+        why = "the process is out of memory";
+    else if (tee.buffer.overflow())
         why = "the registered containers are over " + std::to_string(TEE_MAX >> 20) + " MB";
     else if (!known)
         why = "the root's children were not readable";
-    else if (!bs::split_entries(tee.bytes.data(), tee.bytes.size(), names.size(), parts))
-        why = "the bytes written for the root's children (" + std::to_string(tee.bytes.size()) + ") do not split into " +
+    else if (!bs::split_entries(tee.buffer.bytes().data(), tee.buffer.bytes().size(), names.size(), parts))
+        why = "the bytes written for the root's children (" + std::to_string(tee.buffer.bytes().size()) + ") do not split into " +
               std::to_string(names.size()) + " whole containers";
     std::vector<Captured> got;
     if (why.empty()) {
@@ -984,14 +1041,13 @@ void tee_finish()
                 why = "the container " + e.name + " was not among the registered children";
                 break;
             }
-            got.push_back({e.name, std::make_shared<const std::vector<uint8_t>>(tee.bytes.begin() + long(e.begin),
-                                                                                tee.bytes.begin() + long(e.end))});
+            got.push_back({e.name, std::make_shared<const std::vector<uint8_t>>(tee.buffer.bytes().begin() + long(e.begin),
+                                                                                tee.buffer.bytes().begin() + long(e.end))});
         }
         if (why.empty() && !want.empty())
             why = "a registered child was not written";
     }
-    tee.bytes.clear();
-    tee.bytes.shrink_to_fit();
+    tee.buffer.release();
     if (!why.empty()) {
         swofty::log("[saves] plain store: could not capture the registered containers at save: %s; this generation holds "
                     "their load-time bytes (as_of load)",
@@ -1008,6 +1064,13 @@ void count_entry(SwoftyContext *c)
 {
     uintptr_t self = 0;
     if (!hooks.live() || !mem::read(c->rsp + FRAME_SELF, self) || !is_root(self))
+        return;
+    uint64_t count = 0;
+    uintptr_t begin = 0;
+    bool have_children = mem::read(c->rsp + FRAME_COUNT, count) && mem::read(c->rsp + FRAME_CHILDREN, begin);
+    std::vector<std::string> registered;
+    bool names_ok = have_children && child_names(begin, c->r15, registered) && registered.size() == count;
+    if (!profile_save(self, names_ok, registered))
         return;
     runtime::career_saves_saving();
     // W4: the career snapshots' new swofty_registry body, when they changed since the last write.
@@ -1030,11 +1093,6 @@ void count_entry(SwoftyContext *c)
                 entry_hooks.written(false);
         }
     }
-    uint64_t count = 0;
-    uintptr_t begin = 0;
-    bool have_children = mem::read(c->rsp + FRAME_COUNT, count) && mem::read(c->rsp + FRAME_CHILDREN, begin);
-    std::vector<std::string> registered;
-    bool names_ok = have_children && child_names(begin, c->r15, registered) && registered.size() == count;
     registered_now = names_ok ? registered : std::vector<std::string>();
     registered_now_ok = names_ok;
     tee_stop();
@@ -1065,7 +1123,7 @@ void count_entry(SwoftyContext *c)
 }
 
 template <class SV = g::NeStreamVtbl>
-int write_kept(void *stream, uint32_t bag_type, const std::vector<size_t> &picked, std::string &names)
+int write_kept(void *stream, uint32_t bag_type, const std::vector<size_t> &picked, std::string &names, std::string &failed)
 {
     if constexpr (layout::save_streams<g::NeBagCodec, g::NeCountingStream, g::NeMemWriteStream, SV>) {
         auto write = reinterpret_cast<Write_t>(method(stream, offsetof(SV, write)));
@@ -1083,13 +1141,15 @@ int write_kept(void *stream, uint32_t bag_type, const std::vector<size_t> &picke
                 r = write(stream, &bag_type, sizeof bag_type);
             if (!r)
                 r = write(stream, k.body.data(), k.body.size());
-            if (r)
+            if (r) {
+                failed = k.name;
                 return r;
+            }
             names += (names.empty() ? "" : ", ") + k.name;
         }
         return 0;
     } else {
-        (void)stream, (void)bag_type, (void)picked, (void)names;
+        (void)stream, (void)bag_type, (void)picked, (void)names, (void)failed;
         return WRITE_FAILED;
     }
 }
@@ -1097,7 +1157,7 @@ int write_kept(void *stream, uint32_t bag_type, const std::vector<size_t> &picke
 void children_inner(SwoftyContext *c)
 {
     uintptr_t self = 0;
-    if (!hooks.live() || !mem::read(c->rsp + FRAME_SELF, self) || !is_root(self))
+    if (!hooks.live() || !mem::read(c->rsp + FRAME_SELF, self) || !is_root(self) || !saving_profile(self))
         return;
     std::lock_guard<std::mutex> g(hooks.lock);
     std::vector<size_t> picked = owed.take(reinterpret_cast<const void *>(c->r12));
@@ -1107,8 +1167,8 @@ void children_inner(SwoftyContext *c)
     uint32_t bag_type = 0;
     mem::read(c->rsp + FRAME_STREAM, stream);
     mem::read(c->rsp + FRAME_BAG_TYPE, bag_type);
-    std::string names;
-    int r = write_kept(stream, bag_type, picked, names);
+    std::string names, failed;
+    int r = write_kept(stream, bag_type, picked, names, failed);
     // W4: whether the career snapshots' entry went out with this save.
     bool entry_written = false;
     if (entry_put) {
@@ -1121,9 +1181,12 @@ void children_inner(SwoftyContext *c)
     if (r) {
         *reinterpret_cast<int *>(c->r12) = r;
         c->rip = b.done;
-        swofty::log("[saves] profile save: writing back the kept save containers failed with code %d; the save fails "
-                    "as on any write error",
-                    r);
+        uint64_t bytes = 0;
+        for (size_t i : picked)
+            bytes += i < store.size() ? store.kept()[i].body.size() : 0;
+        swofty::log("[saves] profile save: writing back the kept save containers failed with code %d at %s (%zu kept, %llu "
+                    "bytes); the save fails as on any write error and the game writes no file",
+                    r, failed.empty() ? "?" : failed.c_str(), picked.size(), (unsigned long long)bytes);
         return;
     }
     swofty::log("[saves] profile save: wrote back %zu save container(s) no loaded game mode claims: %s", picked.size(),
@@ -1136,7 +1199,7 @@ void children_entry(SwoftyContext *c)
     children_inner(c);
     uintptr_t self = 0;
     if (c->rip != rip || !hooks.live() || !plain::enabled() || !env_on("SWOFTY_PLAIN_SAVE_CAPTURE") || !bag_proven() ||
-        !mem::read(c->rsp + FRAME_SELF, self) || !is_root(self))
+        !mem::read(c->rsp + FRAME_SELF, self) || !is_root(self) || !saving_profile(self))
         return;
     void *stream = nullptr;
     mem::read(c->rsp + FRAME_STREAM, stream);
@@ -1148,9 +1211,10 @@ void saved_entry(SwoftyContext *c)
 {
     uintptr_t self = 0;
     int result = 1;
-    if (hooks.live() && mem::read(c->rsp + FRAME_SELF, self) && is_root(self))
-        tee_finish();
-    if (!hooks.live() || !mem::read(c->rsp + FRAME_SELF, self) || !is_root(self) || !mem::read(c->r12, result) || result)
+    if (!hooks.live() || !mem::read(c->rsp + FRAME_SELF, self) || !is_root(self) || !saving_profile(self))
+        return;
+    tee_finish();
+    if (!mem::read(c->r12, result) || result)
         return;
     std::vector<cs::SlotRead> reads;
     std::vector<Manager> known;

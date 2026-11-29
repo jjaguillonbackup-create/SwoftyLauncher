@@ -7,8 +7,11 @@
 #include <swofty/systems/sessions.hpp>
 #include <swofty/systems/sounds.hpp>
 #include <swofty/systems/spectator.hpp>
+#include <swofty/systems/radio.hpp>
+#include <swofty/systems/speech.hpp>
 #include <swofty/systems/tracks.hpp>
 #include <swofty/systems/tyre_damage.hpp>
+#include <swofty/systems/ui.hpp>
 #include <swofty/systems/weather.hpp>
 
 #include "core/hooks/core_events.hpp"
@@ -71,12 +74,36 @@ static_assert(declared<swofty::race_control::events::SafetyCar>(SWOFTY_POINT_NOT
 static_assert(declared<swofty::race_control::events::RedFlag>(SWOFTY_POINT_NOTIFY));
 static_assert(declared<swofty::race_control::events::Sector>(SWOFTY_POINT_NOTIFY));
 static_assert(declared<swofty::race_control::events::CarStatus>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::Penalty>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::PenaltyServed>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::Drs>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::StartLights>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::SafetyCarPhase>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::FastestLap>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::Classification>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::race_control::events::StartReaction>(SWOFTY_POINT_NOTIFY));
 static_assert(declared<swofty::tyre_damage::events::Damage>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::speech::events::Line>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::speech::events::Timed>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::speech::events::Ended>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::radio::events::Line>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::radio::events::Started>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::radio::events::Ended>(SWOFTY_POINT_NOTIFY));
 static_assert(declared<swofty::laps::events::Sealing>(SWOFTY_POINT_MODIFY));
 static_assert(declared<swofty::weather::events::Setup>(SWOFTY_POINT_MODIFY));
 static_assert(declared<swofty::laps::events::Recorded>(SWOFTY_POINT_NOTIFY));
 static_assert(declared<swofty::spectator::events::HudVisible>(SWOFTY_POINT_MODIFY));
 static_assert(declared<so::BundleResolve>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::EraTiles>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::HomeTiles>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::CareerContentTiles>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::CarCategoryTiles>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::TrackSelectBuild>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::ScreenBuilt>(SWOFTY_POINT_NOTIFY));
+static_assert(declared<swofty::ui::events::RouteOpen>(SWOFTY_POINT_CANCEL));
+static_assert(declared<swofty::ui::events::VmResolve>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::LangLookup>(SWOFTY_POINT_MODIFY));
+static_assert(declared<swofty::ui::events::MfdPages>(SWOFTY_POINT_MODIFY));
 static_assert(sizeof(ce::Loaded) == sizeof(Shell) && sizeof(ce::Created) == sizeof(Shell));
 
 constexpr auto fire_core = [](auto &e) { return fire(e); };
@@ -131,7 +158,10 @@ bool car_upgrades_replayed(const swofty::cars::live::Car &car, float progress)
 {
     return payloads::upgrades_replayed(fire_core, car, progress);
 }
-bool car_setup_applied(const swofty::cars::live::Car &car) { return payloads::setup_applied(fire_core, car); }
+bool car_setup_applied(const swofty::cars::live::Car &car, const int32_t *steps)
+{
+    return payloads::setup_applied(fire_core, car, steps);
+}
 
 bool car_parts_register(int32_t car, const char *vehicle, void *front_wing, const payloads::PartSink &add)
 {
@@ -164,9 +194,23 @@ bool session_lap(uint32_t car)
 bool session_flag(swofty::race_control::events::Flag &payload) { return fire(payload); }
 bool session_safety_car(swofty::race_control::events::SafetyCar &payload) { return fire(payload); }
 bool session_red_flag(swofty::race_control::events::RedFlag &payload) { return fire(payload); }
+bool session_penalty(swofty::race_control::events::Penalty &payload) { return fire(payload); }
+bool session_penalty_served(swofty::race_control::events::PenaltyServed &payload) { return fire(payload); }
+bool session_drs(swofty::race_control::events::Drs &payload) { return fire(payload); }
+bool session_start_lights(swofty::race_control::events::StartLights &payload) { return fire(payload); }
+bool session_safety_car_phase(swofty::race_control::events::SafetyCarPhase &payload) { return fire(payload); }
+bool session_fastest_lap(swofty::race_control::events::FastestLap &payload) { return fire(payload); }
+bool session_classification(swofty::race_control::events::Classification &payload) { return fire(payload); }
+bool session_start_reaction(swofty::race_control::events::StartReaction &payload) { return fire(payload); }
 bool session_sector(swofty::race_control::events::Sector &payload) { return fire(payload); }
 bool session_car_status(swofty::race_control::events::CarStatus &payload) { return fire(payload); }
 bool car_tyre_damage(swofty::tyre_damage::events::Damage &payload) { return fire(payload); }
+bool speech_line(swofty::speech::events::Line &payload) { return fire(payload); }
+bool speech_line_timed(swofty::speech::events::Timed &payload) { return fire(payload); }
+bool speech_line_end(swofty::speech::events::Ended &payload) { return fire(payload); }
+bool radio_line(swofty::radio::events::Line &payload) { return fire(payload); }
+bool radio_line_start(swofty::radio::events::Started &payload) { return fire(payload); }
+bool radio_line_end(swofty::radio::events::Ended &payload) { return fire(payload); }
 
 bool laps_sealing(swofty::laps::events::Sealing &payload) { return fire(payload); }
 bool weather_setup(swofty::weather::events::Setup &payload) { return fire(payload); }

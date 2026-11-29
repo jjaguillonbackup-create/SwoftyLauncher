@@ -12,6 +12,7 @@
 #include "core/runtime/build.hpp"
 #include "core/runtime/files.hpp"
 #include "core/runtime/runtime.hpp"
+#include "core/testing/save_sandbox_logic.hpp"
 
 #ifndef SWOFTY_CORE_VERSION
 #define SWOFTY_CORE_VERSION ""
@@ -30,6 +31,13 @@ struct Config {
 
 std::mutex write_lock;
 
+std::string env_text(const char *name)
+{
+    char v[16] = {};
+    DWORD n = GetEnvironmentVariableA(name, v, sizeof v);
+    return n && n < sizeof v ? std::string(v, n) : std::string();
+}
+
 const Config &config()
 {
     static const Config cfg = [] {
@@ -39,6 +47,11 @@ const Config &config()
             return c;
         if (!s.ok) {
             swofty::log("[saves] plain store off: %s", s.why.c_str());
+            return c;
+        }
+        std::string other = off_for_session(runtime::settings_json_text(), env_text(runtime::save_sandbox::OFF_ENV));
+        if (!other.empty()) {
+            swofty::log("[saves] plain store off: %s (%s); nothing is written or put back", other.c_str(), s.root.c_str());
             return c;
         }
         c.on = true;
@@ -84,7 +97,12 @@ Plan make_plan()
         return p;
     p.on = true;
     Root root(c.root);
-    p.newest = newest_core_save(root);
+    std::vector<uint64_t> other;
+    p.newest = newest_core_save(root, &other);
+    for (uint64_t n : other)
+        swofty::log("[saves] plain store: generation %llu was written at another save than the profile's (such as the race "
+                    "highlights); nothing is put back from it",
+                    (unsigned long long)n);
     Taken t = take_requests(root);
     if (!t.why.empty())
         swofty::log("[saves] inject requests not taken: %s; they wait for the next profile load", t.why.c_str());
@@ -259,10 +277,39 @@ std::vector<Added> at_load(Plan &plan, const std::map<std::string, std::string> 
     return out;
 }
 
+namespace {
+std::mutex loop_lock;
+LoadLoop load_loop;
+}
+
+bool note_already_ran()
+{
+    std::lock_guard<std::mutex> g(loop_lock);
+    if (load_loop.note())
+        swofty::log(
+            "[saves] plain store: the session already ran %d times in this game session, a load loop; no new generation is "
+            "written until the game restarts, so the restore points stay",
+            LoadLoop::THRESHOLD);
+    return load_loop.first_pass();
+}
+
+void note_moved_on()
+{
+    std::lock_guard<std::mutex> g(loop_lock);
+    if (load_loop.reset())
+        swofty::log("[saves] plain store: the session load moved on; the plain store writes generations again");
+}
+
+bool writes_paused()
+{
+    std::lock_guard<std::mutex> g(loop_lock);
+    return load_loop.paused();
+}
+
 void write_async(const char *event, std::vector<Body> bodies)
 {
     const Config &c = config();
-    if (!c.on)
+    if (!c.on || writes_paused())
         return;
     Header h = header_for(c, event);
     std::string ev = event;
@@ -274,9 +321,13 @@ void write_async(const char *event, std::vector<Body> bodies)
             if (n)
                 swofty::log("[saves] plain store: wrote generation %llu (%s, %zu container(s))", (unsigned long long)n,
                             ev.c_str(), bodies.size());
-            else
+            else {
                 swofty::log("[saves] plain store: the %s generation was not written (%s); the game's save is untouched",
                             ev.c_str(), why.c_str());
+                std::string space = runtime::os_error::first_free_space_line(c->root);
+                if (!space.empty())
+                    swofty::log("[saves] %s", space.c_str());
+            }
         }).detach();
     } catch (...) {
         swofty::log("[saves] plain store: could not start the writer thread; the game's save is untouched");

@@ -1,8 +1,10 @@
 // Host unit test for the plain save store (plain_saves_logic.hpp): settings, manifests, the generation and CURRENT protocol,
-// the put-back decision, inject requests taken once, the replace of a registered mode before its only read and the SHA-256
-// the manifests carry. native/test/run_tests.sh plain_saves builds and runs it.
+// the put-back decision (never from a save of another kind, only a mode's containers), inject requests taken once, the
+// replace of a registered mode before its only read and the SHA-256 the manifests carry. native/test/run_tests.sh plain_saves
+// builds and runs it.
 #include "core/career/plain_saves_logic.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -82,6 +84,19 @@ static void settings()
     expect(!ps::parse_settings(R"({"plain_saves":{"schema":1}})").ok, "settings: no root is refused");
     expect(!ps::parse_settings(R"({"plain_saves":{"root":"Z:\\a\\..\\b","schema":1}})").ok, "settings: a .. part is refused");
     expect(!ps::parse_settings(R"({"plain_saves":"yes"})").ok, "settings: a non-object is refused");
+
+    const char *beside = R"({"launcher_saves":{"profile":"default","remote":"Z:\\data\\saves\\default\\remote"},)"
+                         R"("plain_saves":{"root":"Z:\\data\\saves\\default\\plain","schema":1}})";
+    const char *own = R"({"plain_saves":{"root":"Z:\\data\\plain\\steam-1","schema":1}})";
+    expect(ps::off_for_session(beside, "").empty(), "session: a session on launcher saves writes their plain store");
+    expect(!ps::off_for_session(beside, "off").empty(),
+           "session: a session run once on the copy's own save leaves the launcher saves' plain store alone");
+    expect(ps::off_for_session(beside, "on").empty() && ps::off_for_session(beside, "OFF").empty(),
+           "session: only \"off\" turns launcher saves off, as the save sandbox reads it");
+    expect(ps::off_for_session(own, "off").empty(),
+           "session: a profile without launcher saves writes the copy's own plain store whatever the variable says");
+    expect(ps::off_for_session("", "off").empty() && ps::off_for_session("not json", "off").empty(),
+           "session: no readable settings, nothing to leave alone");
 }
 
 static void generations(const fs::path &tmp)
@@ -143,6 +158,15 @@ static void generations(const fs::path &tmp)
     uint64_t bad = root.write_generation(header("save"), b1, why);
     expect(bad == 0 && root.current() == 1u && !why.empty(), "store: a failed generation leaves CURRENT where it was");
     fs::remove(root.path() / "generations" / "000000000002");
+    expect(why.find("(error ") != std::string::npos, "store: a failed generation names the OS error in its reason");
+    expect(runtime::os_error::text(std::make_error_code(std::errc::no_space_on_device)).find("error 28") == 0,
+           "store: an std::error_code reads as its number and text");
+    std::string line = runtime::os_error::free_space_line(root.path() / "does" / "not" / "exist");
+    expect(line.find("GB free") != std::string::npos, "store: the free space line reads a folder that is not made yet");
+    runtime::os_error::free_space_logged() = false;
+    expect(!runtime::os_error::first_free_space_line(root.path()).empty() &&
+               runtime::os_error::first_free_space_line(root.path()).empty(),
+           "store: the free space line comes once");
 }
 
 static void putback(const fs::path &tmp)
@@ -153,28 +177,29 @@ static void putback(const fs::path &tmp)
     expect(!ps::newest_core_save(root).has_value(), "put back: an empty store has nothing");
     root.write_generation(
         header("save"),
-        {body("A_mode", "a1", "game", 1, true), body("B_career", "b1", "kept", 2), body("C_career", "c1", "kept", 1)}, why);
-    root.write_generation(header("load"), {body("A_mode", "a1", "game", 1, true)}, why);
-    root.write_generation(header("save", ""), {body("D_old", "d", "kept")}, why);
+        {body("gm_a_mode", "a1", "game", 1, true), body("gm_b_career", "b1", "kept", 2), body("gm_c_career", "c1", "kept", 1)},
+        why);
+    root.write_generation(header("load"), {body("gm_a_mode", "a1", "game", 1, true)}, why);
+    root.write_generation(header("save", ""), {body("gm_d_old", "d", "kept")}, why);
     auto newest = ps::newest_core_save(root);
     expect(newest && newest->generation == 1 && newest->event == "save",
            "put back: newest save of a core session, skipping loads and sessionless ones");
 
-    auto picks = ps::put_back(*newest, {{"A_mode", ""}}).picks;
-    expect(picks.size() == 2 && picks[0].entry.name == "B_career" && picks[1].entry.name == "C_career" &&
+    auto picks = ps::put_back(*newest, {{"gm_a_mode", ""}}).picks;
+    expect(picks.size() == 2 && picks[0].entry.name == "gm_b_career" && picks[1].entry.name == "gm_c_career" &&
                picks[0].generation == 1,
            "put back: only the containers the tree lacks come back");
-    expect(ps::put_back(*newest, {{"A_mode", ""}, {"B_career", ""}, {"C_career", ""}}).picks.empty(),
+    expect(ps::put_back(*newest, {{"gm_a_mode", ""}, {"gm_b_career", ""}, {"gm_c_career", ""}}).picks.empty(),
            "put back: a container the tree has is never replaced");
-    expect(ps::put_back_line("B_career", 2, 1) == "[saves] put back B_career: 2 career(s) from generation 1",
+    expect(ps::put_back_line("gm_b_career", 2, 1) == "[saves] put back gm_b_career: 2 career(s) from generation 1",
            "put back: the log line");
 
-    root.write_generation(header("save"), {body("A_mode", "a2", "game", 1, true), body("C_career", "c2", "kept", 1)}, why);
+    root.write_generation(header("save"), {body("gm_a_mode", "a2", "game", 1, true), body("gm_c_career", "c2", "kept", 1)}, why);
     newest = ps::newest_core_save(root);
     expect(newest && newest->generation == 4, "deletions: the newer save is the one to put back from");
-    picks = ps::put_back(*newest, {{"A_mode", ""}}).picks;
-    expect(picks.size() == 1 && picks[0].entry.name == "C_career",
-           "deletions: B_career, gone from the newest save, is not brought back from an older one");
+    picks = ps::put_back(*newest, {{"gm_a_mode", ""}}).picks;
+    expect(picks.size() == 1 && picks[0].entry.name == "gm_c_career",
+           "deletions: gm_b_career, gone from the newest save, is not brought back from an older one");
 
     fs::remove(root.path() / ps::CURRENT);
     expect(!ps::newest_core_save(root).has_value(), "put back: with no CURRENT nothing is trusted");
@@ -183,6 +208,69 @@ static void putback(const fs::path &tmp)
     fclose(fp);
     newest = ps::newest_core_save(root);
     expect(newest && newest->generation == 1, "put back: a generation above CURRENT (an unfinished write) is ignored");
+}
+
+// 20261121-024026: a race highlights save (savegame@highlights000, its root registers only ReplayHighlights_ReplayHighlights)
+// went through the splice as the profile, and the plain store wrote it as save generation 63 with the 6 kept containers. The
+// next profile load put the 25 MB replay container back into the profile, and every profile save after it failed with code
+// 55 (it no longer fit the game's 14 MB save buffer).
+static void highlights(const fs::path &tmp)
+{
+    fs::remove_all(tmp);
+    ps::Root root(tmp / "plain");
+    std::string why;
+    auto profile = std::vector<ps::Body>{body(sp::PROFILE_CHILD, "opts", "game", 0, true),
+                                         body("gm_driver_career_25", "dc25", "game", 0, true),
+                                         body("driver_career_25_SaveSlotGameModeComponent", "dc25-slots", "game", 1, true),
+                                         body("gm_driver_career_progressive", "prog", "kept"),
+                                         body("driver_career_progressive_SaveSlotGameModeComponent", "prog-slots", "kept")};
+    uint64_t good = root.write_generation(header("save"), profile, why);
+    auto bad_bodies = std::vector<ps::Body>{body(sp::HIGHLIGHTS_CHILD, std::string(4096, 'r'), "game", 0, true),
+                                            body("gm_driver_career_progressive", "prog", "kept"),
+                                            body("driver_career_progressive_SaveSlotGameModeComponent", "prog-slots", "kept")};
+    uint64_t bad = root.write_generation(header("save"), bad_bodies, why);
+    expect(good == 1 && bad == 2 && root.current() == 2u, "highlights: an older core's highlights generation is the newest");
+
+    auto bad_m = ps::read_generation(root, bad);
+    auto good_m = ps::read_generation(root, good);
+    expect(bad_m && !ps::profile_generation(*bad_m), "highlights: a generation whose registered container is the replay one "
+                                                     "is not of the profile");
+    expect(good_m && ps::profile_generation(*good_m), "highlights: a generation with the options container is the profile's");
+
+    std::vector<uint64_t> other;
+    auto newest = ps::newest_core_save(root, &other);
+    expect(newest && newest->generation == good && other == std::vector<uint64_t>{bad},
+           "highlights: the put-back works from the newest profile save and names the highlights generation it passed over");
+
+    std::map<std::string, std::string> tree;
+    for (const ps::Body &b : profile)
+        tree[b.name] = ps::Sha256::of(b.bytes->data(), b.bytes->size());
+    expect(ps::put_back(*newest, tree).picks.empty(), "highlights: the intact profile gets nothing put back");
+
+    auto from_bad = ps::put_back(*bad_m, tree);
+    expect(from_bad.picks.empty() && from_bad.skipped.size() == 1 && from_bad.skipped[0].name == sp::HIGHLIGHTS_CHILD &&
+               from_bad.skipped[0].reason == "it is not a game mode's container",
+           "highlights: even from that generation the replay container is never put back into the profile");
+
+    fs::remove_all(tmp);
+    ps::Root only(tmp / "plain");
+    only.write_generation(header("save"), bad_bodies, why);
+    other.clear();
+    expect(!ps::newest_core_save(only, &other).has_value() && other.size() == 1,
+           "highlights: a store whose only save generation is a highlights one puts nothing back");
+
+    ps::Manifest ea;
+    ea.event = "save";
+    ea.containers.push_back({"gm_driver_career_progressive", "", "", "kept", 10, 0, false});
+    expect(ps::profile_generation(ea), "highlights: a generation that lists no registered container (EA app copy) counts");
+    ps::Manifest none;
+    expect(ps::profile_generation(none), "highlights: an empty generation counts");
+
+    expect(ps::restorable("gm_driver_career_1990") && ps::restorable("driver_career_1990_SaveSlotGameModeComponent") &&
+               ps::restorable(sp::ENTRY_NAME),
+           "restorable: a mode's halves and the career snapshots' entry");
+    expect(!ps::restorable(sp::HIGHLIGHTS_CHILD) && !ps::restorable(sp::PROFILE_CHILD) && !ps::restorable("settings"),
+           "restorable: nothing else");
 }
 
 static void pairs(const fs::path &tmp)
@@ -203,20 +291,22 @@ static void pairs(const fs::path &tmp)
            "pairs: the manifest names the pair of each half and null for the rest");
     auto m = *ps::newest_core_save(root);
     auto sha = [&](const char *s) { return ps::Sha256::of(s, strlen(s)); };
-    auto none = ps::put_back(m, {});
-    expect(none.picks.size() == 3 && none.skipped.empty(), "pairs: with nothing loaded both halves come back");
-    auto both =
-        ps::put_back(m, {{"gm_driver_career_1990", sha("gm-bytes")}, {"driver_career_1990_SaveSlotGameModeComponent", "x"}});
-    expect(both.picks.size() == 1 && both.picks[0].entry.name == "settings", "pairs: a pair the tree holds whole is left alone");
-    auto same = ps::put_back(m, {{"gm_driver_career_1990", sha("gm-bytes")}});
-    expect(same.picks.size() == 2 && same.picks[0].entry.name == "driver_career_1990_SaveSlotGameModeComponent" &&
+    auto none = ps::put_back(m, {{"settings", ""}});
+    expect(none.picks.size() == 2 && none.skipped.empty(), "pairs: with nothing loaded both halves come back");
+    auto lost = ps::put_back(m, {});
+    expect(lost.picks.size() == 2 && lost.skipped.size() == 1 && lost.skipped[0].name == "settings",
+           "pairs: a container that is not a mode's is never put back");
+    auto both = ps::put_back(
+        m, {{"gm_driver_career_1990", sha("gm-bytes")}, {"driver_career_1990_SaveSlotGameModeComponent", "x"}, {"settings", ""}});
+    expect(both.picks.empty() && both.skipped.empty(), "pairs: a pair the tree holds whole is left alone");
+    auto same = ps::put_back(m, {{"gm_driver_career_1990", sha("gm-bytes")}, {"settings", ""}});
+    expect(same.picks.size() == 1 && same.picks[0].entry.name == "driver_career_1990_SaveSlotGameModeComponent" &&
                same.skipped.empty(),
            "pairs: an absent half comes back when the present half is the one in the generation");
-    auto diff = ps::put_back(m, {{"gm_driver_career_1990", sha("other")}});
-    expect(diff.picks.size() == 1 && diff.picks[0].entry.name == "settings" && diff.skipped.size() == 1 &&
-               diff.skipped[0].reason.find("differs") != std::string::npos,
+    auto diff = ps::put_back(m, {{"gm_driver_career_1990", sha("other")}, {"settings", ""}});
+    expect(diff.picks.empty() && diff.skipped.size() == 1 && diff.skipped[0].reason.find("differs") != std::string::npos,
            "pairs: an absent half is skipped, with the reason, when the present half differs");
-    auto unknown = ps::put_back(m, {{"driver_career_1990_SaveSlotGameModeComponent", ""}});
+    auto unknown = ps::put_back(m, {{"driver_career_1990_SaveSlotGameModeComponent", ""}, {"settings", ""}});
     expect(unknown.skipped.size() == 1 && unknown.skipped[0].name == "gm_driver_career_1990",
            "pairs: a present half whose bytes are not known counts as different");
     auto grp = ps::Request{"r", "gm_driver_career_1990", 1, true};
@@ -423,6 +513,55 @@ static void table_model()
            "model: our bag read in place of the loaded one fills the table once and nothing reads it again");
 }
 
+static void load_loop(const fs::path &dir)
+{
+    ps::LoadLoop loop;
+    bool tipped = false;
+    for (int i = 0; i < ps::LoadLoop::THRESHOLD - 1; i++)
+        tipped |= loop.note();
+    expect(!tipped && !loop.paused(), "load loop: two already-ran passes keep writing");
+    expect(loop.note() && loop.paused(), "load loop: the third pass pauses the writes and reports it once");
+    expect(!loop.note() && loop.paused(), "load loop: later passes stay paused without reporting again");
+
+    ps::LoadLoop firsts;
+    firsts.note();
+    expect(firsts.first_pass(), "the first pass of a loop is flagged");
+    firsts.note();
+    expect(!firsts.first_pass(), "a later pass is not");
+    firsts.reset();
+    firsts.note();
+    expect(firsts.first_pass(), "a loop after a reset has a first pass again");
+
+    ps::LoadLoop apart;
+    apart.note();
+    apart.note();
+    expect(!apart.reset(), "load loop: a normal load with 2 passes counted lifts no pause");
+    apart.note();
+    apart.note();
+    expect(!apart.paused(), "load loop: 2 passes, a normal load, 2 more passes still write");
+    apart.note();
+    expect(apart.paused() && apart.reset() && !apart.paused(), "load loop: paused, then a normal load, writes again");
+    apart.note();
+    apart.note();
+    expect(!apart.paused(), "load loop: after the reset the count starts over");
+
+    ps::Root root(dir);
+    std::string why;
+    ps::LoadLoop gate;
+    auto pass = [&](const char *name) {
+        gate.note();
+        if (!gate.paused())
+            root.write_generation(header("save"), {body(name, "x", "game", 1, true)}, why);
+    };
+    root.write_generation(header("save"), {body("gm_restore_point", "good", "game", 1, true)}, why);
+    for (int i = 0; i < 6; i++)
+        pass("gm_stuck");
+    expect(root.generations().size() == 3, "load loop: two passes wrote, the other four were not written (3 generations)");
+    auto gens = root.generations();
+    auto oldest = *std::min_element(gens.begin(), gens.end());
+    expect(fs::exists(root.generation_dir(oldest) / ps::MANIFEST), "load loop: the pre-loop restore point is untouched");
+}
+
 int main(int argc, char **argv)
 {
     fs::path tmp = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "plain_saves_test";
@@ -430,11 +569,13 @@ int main(int argc, char **argv)
     settings();
     generations(tmp / "gen");
     putback(tmp / "put");
+    highlights(tmp / "highlights");
     pairs(tmp / "pair");
     requests(tmp / "req");
     one_shot(tmp / "once");
     swaps();
     table_model();
+    load_loop(tmp / "loop");
     fs::remove_all(tmp);
     printf("%s (%d failure(s))\n", fails ? "SOME FAILED" : "ALL PASSED", fails);
     return fails ? 1 : 0;

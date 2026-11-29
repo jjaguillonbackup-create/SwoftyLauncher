@@ -40,6 +40,7 @@ pub(super) struct Inputs {
     /// The Driver Manager drivers each DB Editor package picks, by the package's name.
     pub driver_picks: Vec<(String, Vec<String>)>,
     pub hud_inputs: Vec<crate::hud::Input>,
+    pub hud_slots: Vec<crate::hud::slots::SlotInput>,
     pub shader_files: BuildFiles,
     pub std_index: Option<crate::stdlib::index::Placed>,
     /// The record room a standard library addon asks the database for.
@@ -189,9 +190,10 @@ impl Inputs {
         }
         let record_ui = record_ui_lists(&ui_maps, &fitted, &resolve, &mut built.warnings);
         let caches = Vec::new();
+        let copy = crate::install::Source::detect(&game.dir);
         let mut session = match lent {
-            true => store.session_settings_of(p)?,
-            false => store.session_settings(profile)?,
+            true => store.session_settings_on(p, copy)?,
+            false => store.session_settings_on(&store.profile(profile)?, copy)?,
         };
         session.set_maps(
             fitted
@@ -200,6 +202,14 @@ impl Inputs {
                 .map(|(_, pkg, origin)| (pkg, origin.addon.as_str())),
         );
         session.set_mods(mods.into_iter());
+        session.tile_images = crate::stdlib::tiles::image_places_in(
+            run.order
+                .iter()
+                .map(|id| addon_dir(id))
+                .collect::<Vec<_>>()
+                .iter()
+                .map(PathBuf::as_path),
+        );
         hash.json(&session);
         let menus = loader_dir().is_some();
         let mut resume_save = None;
@@ -275,6 +285,7 @@ impl Inputs {
             outputs,
             driver_picks,
             hud_inputs,
+            hud_slots,
             ..
         } = gathered_rest;
         let inputs = Self {
@@ -285,6 +296,7 @@ impl Inputs {
             outputs,
             driver_picks,
             hud_inputs,
+            hud_slots,
             shader_files,
             std_index,
             room_asked,

@@ -170,7 +170,7 @@ aero.slipstream_front_wing             0 .. 1, the same for the front wing
 aero.slipstream_rear_wing              0 .. 1, the same for the rear wing
 aero.slipstream_lift                   0 .. 1, the same for the body lift
 aero.slipstream_car_width              0.1 .. 10, the width of the wake the car leaves
-engine.power_scale                     0 .. 4, the engine drive torque, written to no game data
+engine.power_scale                     0 .. 4, the engine drive torque and fuel flow, written to no game data
 engine.limiter_offset_rpm              negative: the torque is cut that many rpm under the limiter
 ai.grip_scale                          0 .. 4, the AI's table grip input, dry weather only
 ai.blocking.fraction_of_follow_speed   0 .. 4, per car, layers only: the blocking evaluator's fraction once the race start is over (stock 0.975)
@@ -187,7 +187,7 @@ suspension.front.camber  .toe  .anti_roll  .ride_height_offset
 suspension.rear.camber   .toe  .anti_roll  .ride_height_offset
 ```
 
-`engine.power_scale`, `engine.limiter_offset_rpm` and `ai.grip_scale` are the core's own handlers: nothing is written to the car, and a car with no layer on them runs the game's code unchanged. The suspension fields are copied into the solver every frame, so a write reaches the car on the next frame.
+`engine.power_scale`, `engine.limiter_offset_rpm` and `ai.grip_scale` are the core's own handlers: nothing is written to the car, and a car with no layer on them runs the game's code unchanged. `engine.power_scale` scales the fuel flow too, and the limiter cut with it. The suspension fields are copied into the solver every frame, so a write reaches the car on the next frame.
 
 The `ai.<group>.<key>` fields are the per-car AI driver config slots: `blocking`, `alongside`, `divebomb_defense`, `offset_variation`, `overtake` and `space_seeking`, 59 in all, listed with their kind and range in [AI](./ai#racecraft-per-car-live). They are per car and take layers only (`set` answers `Result::unavailable`). The core never writes the game's database cell: it points the car's slot in its AI record at an own cell holding the composed value, and puts the game's pointer back when the car's last layer on the field goes. The base of a layer is the game's value for that car. `get` returns the value the AI reads. The fields answer `Result::unavailable` until the AI system is built and has stopped growing, and a layer made earlier applies then. A session change forgets every swap and leaves the old session's records alone; the owned cells are not freed. The `_at_race_start` pair is read while the race start state machine is before its last state, the plain pair after it.
 
@@ -276,13 +276,19 @@ namespace swofty::cars {
 struct Profile {
     json::Value within;                         // selector array: content, data_group, setup_mode, vehicle_package, ...
     std::vector<events::SessionType> when;      // empty: every session
-    CarSelect cars;                             // indices; vehicle_package, vehicle and team wait for the car identity
+    CarSelect cars;                             // indices, team, vehicle, vehicle_package, driver
     bool ai_only = false, player_only = false;
     int priority = 0;
     float power_scale = 1, limiter_offset_rpm = 0, lift_scale = 1, drag_scale = 1;
     float grip_scale = 1, ai_grip_scale = 1;
     std::optional<uint32_t> fuel_modes;         // off until the fuel mode call is verified
+    ProfileScope scope = ProfileScope::automatic; // automatic or global, for a profile without within
     json::Value extra;                          // every other key is a live field path
+};
+
+struct CarSelect {                              // every list that is set has to match; one entry of a list is enough
+    std::vector<uint32_t> indices;              // the cars' indices in the session's vehicle table
+    std::vector<std::string> vehicle_package, vehicle, team, driver;
 };
 }
 ```
@@ -303,7 +309,125 @@ Every key the record does not name is a live field path. A number sets it; an ob
 }
 ```
 
-Profiles compose by priority, then by record id. A profile whose `cars` names a vehicle package, vehicle or team is skipped and logged until the car's identity is mapped.
+Profiles compose by priority, then by record id.
+
+A live field takes a number, or an object with `set`, `scale` or `add` and a number. Any other value is refused and logged as `car.profile layer refused`, and the profile's other fields still apply. A key that starts with `$`, such as `$comment`, is ignored.
+
+### Picking cars by team, vehicle and driver
+
+`cars` picks the cars a profile reaches. Each list you set has to match, and one entry of a list is enough:
+
+```json
+{
+  "car.profile": {
+    "mercedes_power_unit": {
+      "within": [{ "content": "swofty.swofty-seasons-2014/sw_2014" }],
+      "cars": { "team": ["mercedes"] },
+      "power_scale": 1.03
+    }
+  }
+}
+```
+
+| Key | Takes |
+|---|---|
+| `cars.team` | a box's team key (`"mercedes"`), a `team.identity` id (`"swofty.swofty-seasons-2014/sw14_mercedes"`), `game/<row label>` (`"game/mercedes"`) or `constructor/<key>` (`"constructor/mercedes"`) |
+| `cars.vehicle` | a `vehicle` id (`"swofty.swofty-seasons-2014/mercedes"`) or `game/<row label>` |
+| `cars.vehicle_package` | a `vehicle.package` id or `game/<row label>` |
+| `cars.driver` | a `driver.identity` id, `game/<row label>` (`"game/lewis_hamilton"`) or `person/<key>` |
+| `cars.indices` | the cars' indices in the session's vehicle table |
+
+The core reads each car's team, vehicle and driver from the car's session entrant, the same entrant the HUD's team badges read, and looks up the game database row of each. A car answers to every name of its row:
+
+1. **A box's team key.** While a box is raced, a car whose team row is one of the box's `teams` entries answers to that entry's `key`. SWOFTY 2012 to 2024 use the same keys in every season: `mercedes`, `ferrari`, `mclaren`, `redbull` and `williams` are those teams in each season, while `force_india`, `lotus`, `toro_rosso`, `sauber` and `haas` are slots that keep their key when the team in them changes its name. `"mercedes"` is the Mercedes works team in each of those boxes and matches nothing outside a box.
+2. **The team.identity id**, `<addon>/<key>`. The key is the team's row label, so `swofty.swofty-seasons-2014/sw14_mercedes` is the row `sw14_mercedes`. In a career, a team slot dressed as another identity answers to the identity it wears, not to the stock row under it.
+3. **`game/<row label>`**, the row itself: `game/mercedes` is the game's own Mercedes.
+4. **`constructor/<key>`**: every team whose `team.identity` sets `constructor` to it or lists it in `provides`, and the team its `team.constructor` record names. The game's own rows of the real teams provide their constructor (`game/mercedes` provides `constructor/mercedes`). A pack's team matches only when its identity says so; the SWOFTY 2012 to 2024 identities don't yet, so in those boxes use the box's team key.
+
+A key with no `/` is always a box's team key; one with a `/` is never one. A customer team is never its engine supplier: `"mercedes"` doesn't match a Williams with a Mercedes engine.
+
+For one season, put the season's box in `within` and its team key in `cars.team`. Without `within`, `"cars": {"team": ["mercedes"]}` reaches the team keyed `mercedes` in whichever box is raced.
+
+A selector written at the top of the record instead of in `cars` refuses the whole profile, so it reaches no car:
+
+```text
+[cars] car.profile mod.mercedes-pu/boost refused: "team" at the top of the record is not a live field, and the profile would reach every car; the cars it picks go in "cars": {"team": [...]}
+```
+
+A `within` that names `team`, `vehicle` or `driver` doesn't compile, and its log line says they go in `cars`.
+
+An entry no box, record or game row has is logged once and matches no car. The profile's other entries still apply:
+
+```text
+[cars] car.profile mod.mercedes-pu/boost: cars.team "mercedez" is no box's team key; a team is a box's team key, a team.identity id (<addon>/<key>), game/<row label> or constructor/<key>; that entry matches no car
+```
+
+Until the car's entrant is read, a profile that names a team, vehicle, package or driver applies to no car, and the core reads the entrant again once a second. Once it has, it logs each car's names, and the cars each profile picked:
+
+```text
+[cars] car 6: team game/sw14_mercedes, swofty.swofty-seasons-2014/sw14_mercedes, mercedes; vehicle game/sw14_mercedes, swofty.swofty-seasons-2014/mercedes; vehicle package game/f1cg_f1_2014_vehicle_package; driver game/lewis_hamilton
+[cars] car 6: picked by its team, vehicle or driver: mod.mercedes-pu-2014/mercedes_power_unit
+```
+
+A My Team car has no team row, so no `cars.team` entry matches it. The safety car has no entrant, so no `cars.team`, `cars.vehicle`, `cars.vehicle_package` or `cars.driver` entry picks it. A car whose entrant can't be read on this game build gets none of these profiles, and the core logs why once.
+
+### A profile's scope
+
+Without `within`, a profile from an addon that owns a box (a `content.package` record) or a career mode (a `career.mode` or `career.content` record with a data group) applies only while one of its own boxes is raced or in its own careers. A SWOFTY season's profile then never reaches another season's cars. An addon that owns neither reaches every session its `when` and `cars` match. An explicit `within` replaces the implicit scope, and `"scope": "global"` turns it off:
+
+```json
+{
+  "car.profile": {
+    "real_mercedes": {
+      "cars": { "team": ["constructor/mercedes"] },
+      "scope": "global",
+      "power_scale": 1.02
+    }
+  }
+}
+```
+
+The core logs the implicit scope once per profile:
+
+```text
+[cars] car.profile swofty.swofty-seasons-2014/tow: no within, so it applies only in swofty.swofty-seasons-2014's own boxes and careers ("scope": "global" applies it everywhere)
+```
+
+### Example: one team's power unit
+
+A data-only addon that gives the Mercedes works team 3% more engine torque in SWOFTY 2014 and nothing else. `swofty.json`:
+
+```json
+{
+  "schema_version": 1,
+  "id": "mod.mercedes-pu-2014",
+  "name": "Mercedes Power Unit 2014",
+  "description": "3% more engine torque for the Mercedes works team in SWOFTY 2014.",
+  "version": "1.0.0",
+  "author": "you",
+  "license": "MIT",
+  "kind": ["files"],
+  "category": "cars",
+  "compat": { "game": "f1_25", "launcher": ">=1.10.14" },
+  "requires": [{ "id": "swofty.swofty-seasons-2014" }]
+}
+```
+
+`registry/profile.json`:
+
+```json
+{
+  "car.profile": {
+    "mercedes_power_unit": {
+      "within": [{ "content": "swofty.swofty-seasons-2014/sw_2014" }],
+      "cars": { "team": ["mercedes"] },
+      "power_scale": 1.03
+    }
+  }
+}
+```
+
+`power_scale` multiplies the engine's drive torque and its fuel flow, so consumption and engine heat follow the power. To reach the works team in every SWOFTY season, drop `within` and the `requires` entry. To reach one driver's car only, add `"driver": ["game/lewis_hamilton"]` to `cars`. Before 1.10.14 the core skipped a profile whose `cars` named a team; from 1.10.14 it applies it to that team's cars.
 
 ## Events
 
@@ -338,7 +462,7 @@ events::on<sessions::events::PitStopTyres>().after([](const sessions::events::Pi
 - `car.built` fires once for every car the game builds: at session load and when a restart builds the cars again.
 - `car.reset` fires when the game re-reads a car's parts without building it again: during loading (twice for every car) and when it hands a car to the AI or back (T120).
 - `car.upgrades.replayed` fires after the game replays an R&D upgrade block onto a car. The replay resets `aero.lift_scale`, `aero.drag_scale` and the fuel mode.
-- `car.setup.applied` fires after a setup is written to the car: the differential, suspension, brakes and centre of mass.
+- `car.setup.applied` fires after a setup is written to the car: the differential, suspension, brakes and centre of mass. From payload version 2 it carries the 42 slider steps of the setup the game applied (see [Setup steps](#setup-steps)).
 - `car.parts.register` fires after the game has registered the front wing's own 11 pieces, once per car (not on a reset or an upgrade replay). `add` registers one more piece on that wing: `node` is the model node, `detach_at` the multiplier `k` the piece comes off at (it comes off when `k` times the wing's full detach scale is at most the left and right damage together), and a node the car's model doesn't have adds nothing. `debris` is stored, not applied.
 - `car.damage` fires after the front wing takes a hit that adds damage: `part` is `front_wing_left` or `front_wing_right` and `amount` the damage the hit added to that side. It fires on the next frame, like the events above.
 - `session.pit` fires when a car's pit status changes, with the status it had and the one the game stored. `session.pit_stop` fires on the change where the game adds one to the car's stop count. `session.pit_stop.tyres` fires when the crew has fitted the car's tyres (`Game_PitLane_ApplyPitstopTyres`, after the game's change), on the KB build, Steam 1.0.145 and EA 1.0.145; `kept` is 1 when the box rule `race_tyre_change` false kept the fitted set. A stop's stationary time is off: it needs a row for the PitStopInstance's car.
@@ -415,6 +539,32 @@ cars::handling.layer(f1, [](cars::Handling &h) {
 });
 ```
 
+### Setup steps
+
+`car.setup.applied` carries the steps of the setup the game just applied, one int per slider in the order of the game's `car_setup.sliders` table (`cars::events::SetupSlider`). A step is the number the setup screen stores for the slider, 0 up to the slider's step count; the screen shows `min + (max - min) * step / steps` from the same table. The steps are the block `Car_Setup_ApplyTuning` applies (the parc ferme copy when the game selects it), so an AI car carries its preset's steps and the player's car the player's.
+
+```cpp
+using namespace swofty;
+
+events::on<cars::events::SetupApplied>().after([](const cars::events::SetupApplied &e, const events::Context &) {
+    if (auto step = e.step(cars::events::SetupSlider::brake_cooling_front))
+        log("car %u front brake cooling step %d", e.car.index(), *step);
+});
+```
+
+`step()` answers `std::nullopt` on a handler built against payload version 1 headers, and when `steps_valid` is 0: the core could not read the block (the `Car_Setup_ApplyTuning` entry hook is not installed on this build). Mapped from the game's code; not tested in game yet.
+
+### Locked sliders per box
+
+A box can lock setup sliders its era did not have: `rules.setup_locked` in its `content.package` (1.8) lists `car_setup.sliders` labels. With `SWOFTY_BOX_SETUP=1` the core adds their bits to the game's own setup lock mask, the one parc ferme sets, after every setup apply while that box is pressed or one of its career seasons loads. The game's setters then refuse those sliders, as they refuse the parc ferme ones. A stock box press or leaving the boxes stops adding the bits.
+
+```json
+{ "content.package": { "f5_1950": { "entrant_list": "f5_1950", "season": 1950,
+  "rules": { "setup_locked": ["front_wing", "rear_wing", "differential", "brake_bias", "brake_migration", "ballast", "engine_braking_fraction"] } } } }
+```
+
+`differential` (on and off throttle, mid corner, high speed, preload, ramp), `brake_migration`, `tyre_pressures`, `tyre_pressures_inter_wet` and `brake_cooling` name groups; the other labels name one slider. A locked slider keeps the step its preset gives and still drives the car: give the box's cars a handling file whose `F1Tuning` minimum equals the maximum for that slider, so the step changes nothing. The sliders stay on the screen: no hide flag is known, and their ranges (`car_setup.sliders` min, max, steps) are global game data. Mapped from the game's code; not tested in game yet.
+
 ## AI cars
 
 AI cars use the same handling file, the same physics and the same R&D upgrades as the player. The difficulty setting changes how the AI drives, not its car: there's no hidden grip, power or drag boost. The AI-only values are in the handling file, so you can change them like any other:
@@ -428,7 +578,7 @@ For how the AI drives, see [AI](/std/systems/ai).
 
 ## Readiness
 
-The parts, their fields and how they're stored are mapped from the game's code and checked independently. An in-game trace confirmed that cars are built once at session load and torn down when it ends, that the game rebuilds every car twice while a session loads and rebuilds one car when control of it changes, and the live values of engine speed, fuel, ERS, tyre wear, mass and the aero coefficients. Still to confirm in game: DRS, the fuel-mix and setup controls, career R&D upgrades, and how a car's index matches its participant. The `cars::live` fields are mapped from the game's code and checked on fake cars in the core's host test; none of them is tested in game yet. Their offsets are checked for Steam 1.0.141, Steam 1.0.145.2472 and the EA app's 1.0.145: on any other build, a game patch included, `cars::live` is off.
+The parts, their fields and how they're stored are mapped from the game's code and checked independently. An in-game trace confirmed that cars are built once at session load and torn down when it ends, that the game rebuilds every car twice while a session loads and rebuilds one car when control of it changes, and the live values of engine speed, fuel, ERS, tyre wear, mass and the aero coefficients. Still to confirm in game: DRS, the fuel-mix and setup controls, career R&D upgrades, and how a car's index matches its participant. The `cars` team, vehicle and driver selectors join a car to its session entrant by the vehicle index the HUD's team badges use, on the builds where those badges are on; the driver is read where the HUD's driver names are on (not on the EA app). In a Grand Prix on SWOFTY 2014 (Steam 1.0.145), the core read the team, vehicle, vehicle package and driver of all 22 cars as the box lists them, a box's team key, a `team.identity` id and a `vehicle` id each picked only their team's two cars, and a driver's `game/` row and `driver.identity` id each picked only that driver's car. A career with dressed team slots, My Team, Time Trial, the EA app and grids larger than 22 cars are not tested in game yet. The `cars::live` fields are mapped from the game's code and checked on fake cars in the core's host test; none of them is tested in game yet. Their offsets are checked for Steam 1.0.141, Steam 1.0.145.2472 and the EA app's 1.0.145: on any other build, a game patch included, `cars::live` is off.
 
 These fields are on; each rests on a verified row:
 
@@ -488,7 +638,7 @@ SWOFTY_ON_LOAD
 
 A change the game makes cannot be told from the player's: the core has no mix-changed event, so the addon records the mix it wants (here `chosen`, taken from `fuel_mix(car)` while the player drives) and re-applies it.
 
-`unlock_fuel_mixes` clears the availability entries of the mixes in the mask for every car, every frame, until the mask is 0 again. `fuel_mix(car)` reads a car's current mix. The availability table (`g_EngineModeAvail`, KB notes in car.md) has no independent verify row; the core reads it through checked memory and answers `Result::unavailable` on a build without checked car layouts.
+`unlock_fuel_mixes` clears the availability entries of the mixes in the mask for every car, every frame, until the mask is 0 again. While any owner's mask holds Max the core also lifts the game's race rule for the Max row (`Game_Mfd_FuelMix_BuildOptions` skips it in race sessions 15 to 17, `site_Game_Mfd_FuelMixMaxRaceGate`), so the MFD offers Max in a Grand Prix race and the driver can step into it and stay on it; the two bytes are put back when the last Max unlock clears, and without an unlock the game's code is untouched. The core logs `[cars] fuel mix: an add-on unlocked Max` once when it lifts the rule. `fuel_mix(car)` reads a car's current mix. The availability table (`g_EngineModeAvail`, KB notes in car.md) has no independent verify row; the core reads it through checked memory and answers `Result::unavailable` on a build without checked car layouts.
 
 ## Handling records
 

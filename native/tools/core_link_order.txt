@@ -101,6 +101,7 @@ src/core/render/d3d12/arm_gate.cpp
 src/core/render/grade.cpp
 src/core/render/badges/badge_images.cpp
 src/core/render/badges/trace.cpp
+src/core/render/portraits/driver_portraits.cpp
 src/core/render/postfx.cpp
 src/core/live/live_car.cpp
 src/core/frontend/view_state.cpp
@@ -136,6 +137,7 @@ src/core/boxes/picker/time_trial.cpp
 src/core/boxes/car_category.cpp
 src/core/boxes/box_options.cpp
 src/core/boxes/box_grid.cpp
+src/core/apply/content/vehicle_override.cpp
 src/core/career/save_splice.cpp
 src/core/career/save_data.cpp
 src/core/career/career_saves.cpp
@@ -206,8 +208,12 @@ src/core/apply/files.cpp
 src/core/testing/save_sandbox.cpp
 src/core/career/ops/track_fuel.cpp
 src/core/hooks/game_points.cpp
+src/core/hooks/ui_hot_points.cpp
+src/core/hooks/mfd_pages_point.cpp
+src/core/hooks/track_select_point.cpp
 src/core/hooks/session_points.cpp
 src/core/hooks/car_live.cpp
+src/core/hooks/setup_layout_hooks.cpp
 src/core/registry/older.cpp
 src/core/apply/content/logos.cpp
 src/core/apply/tracks/boot.cpp
@@ -224,6 +230,8 @@ src/core/guards/frontend/theatre_list.cpp
 src/core/guards/frontend/tile_list_select_guard.cpp
 src/core/guards/session/session_enter.cpp
 src/core/diagnostics/session_job_probe.cpp
+src/core/diagnostics/session_loader.cpp
+src/core/diagnostics/part_pool.cpp
 src/core/guards/ai/ai_line_set_guard.cpp
 src/core/weather/setup.cpp
 src/core/hud/room_cover.cpp
@@ -232,6 +240,15 @@ src/core/live/live_state.cpp
 src/core/loading/game_settings.cpp
 src/core/assets/db_first_read.cpp
 src/core/guards/garage/pit_garage_state.cpp
+src/core/guards/career/myteam_partrates_guard.cpp
 src/core/guards/career/resume_gate_guard.cpp
 src/core/guards/cars/tyre_curve_guard.cpp
 src/core/guards/engine/anim_clip_time_guard.cpp
+src/core/guards/session/marshal_lights_guard.cpp
+src/core/guards/engine/anim_packet_time_guard.cpp
+src/core/audio/speech.cpp
+src/core/guards/engine/phys_nonfinite_guard.cpp
+src/core/frontend/tt_blocked.cpp
+src/core/guards/ai/ai_marker_cap_guard.cpp
+src/core/guards/tracks/collision_pool_guard.cpp
+src/core/audio/radio.cpp

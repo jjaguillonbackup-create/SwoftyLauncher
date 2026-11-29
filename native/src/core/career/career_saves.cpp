@@ -12,10 +12,12 @@
 
 #include <swofty/mixin.hpp>
 
+#include "core/apply/content/vehicle_override.hpp"
 #include "core/career/career_saves_logic.hpp"
 #include "core/hooks/core_events.hpp"
 #include "core/hooks/hooks.hpp"
 #include "core/registry/table.hpp"
+#include "core/runtime/os_error_logic.hpp"
 
 // Career saves (since 1.7.0): the career index and the per-career addon data.
 //
@@ -105,12 +107,21 @@ void read_index_locked()
     }
 }
 
+void log_write_failure(const std::string &rel, const std::string &reason)
+{
+    swofty::log("[saves] could not write %s%s", rel.c_str(), runtime::os_error::suffix(reason).c_str());
+    std::string space = runtime::os_error::first_free_space_line(std::filesystem::path(path_of("careers")));
+    if (!space.empty())
+        swofty::log("[saves] %s", space.c_str());
+}
+
 bool flush_locked()
 {
     read_index_locked();
+    runtime::os_error::last_write().clear();
     if (!put("careers/index.json", index_.to_json())) {
         if (last_error.empty())
-            swofty::log("[saves] could not write careers/index.json");
+            log_write_failure("careers/index.json", runtime::os_error::last_write());
         last_error = "write";
         return false;
     }
@@ -355,6 +366,7 @@ void career_saves_start() { start(); }
 
 void career_saves_saving()
 {
+    swofty_core::apply::content::vehicle_override_saving();
     hk::events::career_saving();
     std::lock_guard<std::mutex> g(mu);
     if (current_id.empty())
@@ -389,6 +401,9 @@ void career_saves_listed(const std::vector<career::saves::SlotRead> &slots, bool
         for (auto &id : r.missing)
             swofty::log("[saves] career %s is in the career list and the %s did not find it", id.c_str(),
                         at_load ? "profile load" : "profile save");
+        if (r.healed)
+            swofty::log("[saves] %zu career(s) listed from the save slots took over the record of their provisional id",
+                        r.healed);
         if (r.changed || at_load || !slots.empty())
             flush_locked();
     }
@@ -406,6 +421,20 @@ std::vector<career::saves::SlotRead> career_listed_slots()
 {
     std::lock_guard<std::mutex> g(mu);
     return listed_slots;
+}
+
+void career_saves_renamed(const std::string &from, const std::string &to)
+{
+    std::lock_guard<std::mutex> g(mu);
+    read_index_locked();
+    bool moved = index_.promote(from, to);
+    if (current_id == from)
+        current_id = to;
+    if (moved) {
+        swofty::log("[saves] career %s is now %s in the career index (its save slot was read at the first save)", from.c_str(),
+                    to.c_str());
+        flush_locked();
+    }
 }
 
 std::string career_saves_id_for_slot(const std::string &key)
@@ -432,6 +461,7 @@ void career_saves_saved()
             flush_locked();
         }
     }
+    swofty_core::apply::content::vehicle_override_saved();
     hk::events::career_saved();
 }
 

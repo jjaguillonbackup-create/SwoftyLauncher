@@ -1,5 +1,6 @@
 #include "core/boxes/picker/picker.hpp"
 
+#include "core/hooks/ui_points.hpp"
 #include "core/runtime/loader/core_sets.hpp"
 #include "core/runtime/resolve.hpp"
 #include "core/runtime/runtime.hpp"
@@ -71,6 +72,8 @@
 // qualifying classification; the same put backs clear it (the game's own grid).
 // Qualifying tyres per box: the same narrowing hands the box's rules.qualifying_tyres option mask to the qualifying
 // tyre hooks (quali_tyres_guard.cpp); the same put backs clear it.
+// Career season rules (picker/career_rules.cpp): a Driver Career or My Team session load makes the same swaps in the
+// career's own game setup mode for the box of its season's career.season record; the career's unload puts them back.
 //
 // The three hooks are one core mixin set, offered at the first mixin commit after a box was registered,
 // so a game without registered boxes runs none of them.
@@ -388,7 +391,7 @@ static std::vector<CoreMixins> era_mixins()
         return out;
     {
         std::lock_guard<std::mutex> g(picker.lock);
-        if (picker.boxes.empty())
+        if (picker.boxes.empty() && !swofty_core::hooks::ui_points::wants(swofty_core::hooks::ui_points::ERA_POINT))
             return out;
     }
     picker.gate.offer();
@@ -425,3 +428,5 @@ static void era_commit()
 static loader::FunctionSet era_core_set{loader::CoreSetId::era, era_mixins, era_commit};
 
 }
+
+bool runtime::era_picker_live() { return era_picker::picker.live && !era_picker::picker.off; }

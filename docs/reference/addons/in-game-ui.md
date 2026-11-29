@@ -120,6 +120,8 @@ A screen starts with a `.ui` file, the raw screen data you'd find in the game's 
 }
 ```
 
+The same screen can be a `ui.screen` record in a data file (`registry/*.json`), with `view_model` as a path instead of a flag; the build lowers it into this declaration and refuses a name that is in both (see [UI and strings](/std/systems/ui#screens-and-routes)).
+
 The declaration is in the manifest because two steps need it before your plugin runs: at build, the launcher installs each `.ui` file into the game and lists it in `swofty/settings.json`; at boot, swofty_core registers each screen when its flow loads. Your plugin handles the live parts: [mixins](/reference/addons/hooking), view-model data and the screen's commands.
 
 Run `swofty build`. It installs the file as `swofty/ui/my_page.ui` and lists it in the `ui` block of `swofty/settings.json`. When the flow loads, swofty_core registers your screen through the engine's own screen loader:
@@ -451,7 +453,7 @@ To apply the same `clone-entry` and `set-value` edits to `!pkg` resources, use t
 
 ## Main menu state files
 
-The launcher writes `swofty/home_menu.json` into the game folder at launch and rewrites it when the latest video has been fetched. The core reads it for the main menu's top-right strip and the video card. With the **Home screen video** setting off (`"home_video": false` in `config.json`) the file has no `video`, the launcher doesn't fetch it, and the home screen has no video card.
+The launcher writes `swofty/home_menu.json` into the game folder at launch and rewrites it when the latest video has been fetched. The core reads it for the main menu's top-right strip and the video card, every second on a thread of its own while the home screen is open. With the **Home screen video** setting off (`"home_video": false` in `config.json`) the file has no `video`, the launcher doesn't fetch it, and the home screen has no video card.
 
 ```json
 {
@@ -479,7 +481,7 @@ To open a link the core writes `swofty/open_url.json`, `{"url": "https://youtu.b
 
 ## Main menu tiles
 
-swofty_core builds the main menu's tile list in this order: Braking Point, Career, Grand Prix, Time Trial, Split Screen, the challenge tile when the game builds it, Theatre, Showroom, Customisation, a divider, Addon Settings. The F1 World, League Racing and Player Hub tiles and the divider are not added. Grand Prix and Time Trial are copies of the F1 World item with their own id, title and description. Split Screen is the game's Local Multiplayer item (id `local_multiplayer`) with its own title and description; its stock route opens the game's Local Multiplayer list, which is the lone Splitscreen tile, and Back from there returns to the main menu. Showroom is a copy of the Theatre item that fires the `swofty_showroom` route, a copy of the F1 World hub's own `showroom` route with the hub swapped for `fe_home`: it closes only the home screen, so `slice_bg_content_underlay` and the player card stay open for the series picks, opens `fe_showroom` with its view model callback before input, and closes the theming overlay. Customisation is a copy of the Theatre item (id `swofty_customisation`) that fires the `swofty_customisation` route and opens the game's CUSTOMISATION screen: Driver Profile, Race & Casual Wear, Car and Badges.
+swofty_core builds the main menu's tile list in this order: Braking Point, Career, Grand Prix, Time Trial, Split Screen, the challenge tile when the game builds it, Theatre, Showroom, Customisation, a divider, Addon Settings. The F1 World, League Racing and Player Hub tiles and the divider are not added. Grand Prix and Time Trial are copies of the F1 World item with their own id, title and description. Split Screen is the game's Local Multiplayer item (id `local_multiplayer`) with its own title and description; its stock route opens the game's Local Multiplayer list, which is the lone Splitscreen tile, and Back from there returns to the main menu. Showroom is a copy of the Theatre item that fires the `swofty_showroom` route: a copy of fe_home's own `f1_world` route (the wipe, fe_home's `close` and the F1 World hub's `open_no_input` with its scene switch and slices) plus one more command, a sub-route that fires the hub's own `showroom` route once the hub is open, so the hub screen's open and close commands run as they do when the Showroom is entered through F1 World. While the Showroom is open the core logs the first 20 key, wheel and raw key messages the game window receives (`[overlay] input: showroom log:`). Customisation is a copy of the Theatre item (id `swofty_customisation`) that fires the `swofty_customisation` route and opens the game's CUSTOMISATION screen: Driver Profile, Race & Casual Wear, Car and Badges.
 
 The tiles stay in the stock vertical list at the stock position, all in the large default tile style: Theatre, Showroom and Customisation are copies of the Theatre item and, like Split Screen, take the type `fe_tile_button_default`, and the divider tile (the stock divider adder) sits before Addon Settings. A launcher build with the environment variable `SWOFTY_HOME_ROWS` set also adds a rows layout (scene slots in `fe_home.idf`, templates in `fe_home.ui`, flag `swofty/ui/home_rows.flag`); it is off by default.
 

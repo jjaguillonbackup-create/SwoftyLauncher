@@ -11,9 +11,10 @@ use super::stock::Stock;
 use super::stock_edit::{self, StockNodes};
 use super::template::StockTags;
 use super::textures::Res;
-use super::{Built, Input, Output, TemplateBase, err};
+use super::{Built, Input, Output, ScreenBase, TemplateBase, err};
 use super::{dials, editor, scene, screen_build, screens, template, textures, units};
 use crate::Result;
+use crate::ui::node::{NodeExt, ObjExt};
 use std::collections::{BTreeMap, BTreeSet};
 use swofty_formats::animclip;
 use swofty_formats::erp::{Erp, Packer, Resource};
@@ -25,23 +26,71 @@ pub(super) fn first(v: Vec<Vec<u8>>, what: &str) -> Result<Vec<u8>> {
         .ok_or_else(|| err(format!("{what} has no data")))
 }
 
-/// Composes `inputs` against the stock files into the overlay archives.
-pub fn compose(stock: &dyn Stock, inputs: &[Input]) -> Result<Output> {
-    compose_with(stock, inputs, None, &Packer::default())
+/// The game's own race and spectator templates, read the first time a decision looks up its stock
+/// MVCD: the copies the composer starts from carry other addons' nodes.
+struct GameTemplates<'a> {
+    stock: &'a dyn Stock,
+    race: std::cell::OnceCell<Pkg>,
+    spectator: std::cell::OnceCell<Pkg>,
 }
 
-/// [`compose`] with `base` applied to the template the composer starts from. The composer is the last
-/// step: its nodes go on top of `base`'s edit and of whatever `stock` reads.
+impl<'a> GameTemplates<'a> {
+    fn new(stock: &'a dyn Stock) -> Self {
+        Self {
+            stock,
+            race: std::cell::OnceCell::new(),
+            spectator: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn read(&self, name: &str) -> Result<Pkg> {
+        Ok(Pkg::parse(&first(
+            self.stock.game_copy(dials::STOCK_ERP, name)?,
+            name,
+        )?)?)
+    }
+
+    fn race(&self) -> Result<&Pkg> {
+        if self.race.get().is_none() {
+            let _ = self.race.set(self.read(dials::TEMPLATE)?);
+        }
+        Ok(self.race.get().expect("set above"))
+    }
+
+    fn spectator(&self) -> Result<&Pkg> {
+        if self.spectator.get().is_none() {
+            let _ = self.spectator.set(self.read(dials::SPECTATOR)?);
+        }
+        Ok(self.spectator.get().expect("set above"))
+    }
+}
+
+/// Composes `inputs` against the stock files into the overlay archives.
+pub fn compose(stock: &dyn Stock, inputs: &[Input]) -> Result<Output> {
+    compose_with(stock, inputs, None, None, &Packer::default())
+}
+
+/// [`compose`] with `base` applied to the template the composer starts from and `screen_base` to the game
+/// screens yield records hide nodes of. The composer is the last step: its nodes go on top of those
+/// edits and of whatever `stock` reads.
 pub fn compose_with(
     stock: &dyn Stock,
     inputs: &[Input],
     base: Option<TemplateBase>,
+    screen_base: Option<ScreenBase>,
     packer: &Packer,
 ) -> Result<Output> {
     let mut out = Output::default();
     if inputs.is_empty() {
         return Ok(out);
     }
+    let templated: Vec<&Input> = inputs.iter().filter(|i| i.record.is_template_only()).collect();
+    let plain: Vec<Input> = inputs
+        .iter()
+        .filter(|i| !i.record.is_template_only())
+        .cloned()
+        .collect();
+    let inputs = &plain[..];
     let mut prefixes = BTreeMap::new();
     for (i, input) in inputs.iter().enumerate() {
         let p = prefix_for(&input.addon, &input.key, input.record.prefix.as_deref())?;
@@ -66,9 +115,15 @@ pub fn compose_with(
             .map_err(|e| err(format!("{}/{}: {e}", input.addon, input.key)))?;
         is_screen.push(t.is_some());
     }
+    let yields: Vec<(String, &Input)> = inputs
+        .iter()
+        .zip(&pfx_of)
+        .filter(|(i, _)| i.record.yields.is_some())
+        .map(|(i, p)| (p.clone(), i))
+        .collect();
     let mut live: Vec<Expanded> = Vec::new();
     for (i, input) in inputs.iter().enumerate() {
-        if input.record.scene_target().is_some() || is_screen[i] {
+        if input.record.scene_target().is_some() || is_screen[i] || input.record.yields.is_some() {
             continue;
         }
         live.push(Expanded {
@@ -98,7 +153,7 @@ pub fn compose_with(
     let mut resources: BTreeMap<String, Res> = BTreeMap::new();
     let mut loaded: Vec<Loaded> = Vec::new();
     for (i, input) in inputs.iter().enumerate() {
-        if is_screen[i] {
+        if is_screen[i] || input.record.yields.is_some() {
             loaded.push(Loaded {
                 sprites: Sprites::new(),
                 resources: Vec::new(),
@@ -139,6 +194,7 @@ pub fn compose_with(
     };
     let mut spectator = spec_stock.clone();
     let race_tags = StockTags::race(&race_stock.root);
+    let game_templates = GameTemplates::new(stock);
 
     let mut spectator_used = false;
     let mut preview_hides: Vec<String> = Vec::new();
@@ -158,6 +214,7 @@ pub fn compose_with(
         let text_from = (dial != Dial::F126).then_some(om_xm.as_slice());
         let mut b = Builder::new(facts, &scene_bytes, &mods, &bar, text_from)?;
         b.with_donors(&stacked, &lap_counter)?;
+        let end = anim_end(stock, facts);
         if here.iter().any(|e| units::used(&e.rec.elements)) {
             b.units = units::load(stock, dials::STOCK_ERP)?;
         }
@@ -172,6 +229,13 @@ pub fn compose_with(
                 b.park(&parts)?;
                 parked = true;
             }
+            b.anim = anim_of(
+                end.as_deref(),
+                facts,
+                &pfx_of[e.input],
+                &inputs[e.input].addon,
+                &mut out.lines,
+            )?;
             let mut plan = b.add_record(&e.rec, &pfx_of[e.input], &loaded[e.input].sprites, Mode::Live)?;
             let sw = e
                 .switch
@@ -220,7 +284,7 @@ pub fn compose_with(
         if want_preview {
             for (i, input) in inputs.iter().enumerate() {
                 let rec = &input.record;
-                if rec.scene_target().is_some() || is_screen[i] {
+                if rec.scene_target().is_some() || is_screen[i] || rec.yields.is_some() {
                     continue;
                 }
                 let state = rec.editor.as_ref().map(|e| e.preview.clone()).unwrap_or_default();
@@ -261,6 +325,7 @@ pub fn compose_with(
             }
             let pfx = &pfx_of[e.input];
             let entry = StockNodes {
+                ui: None,
                 template: facts.race_parent.to_owned(),
                 scene: None,
                 hide: stock_parts(&e.rec),
@@ -293,9 +358,14 @@ pub fn compose_with(
             vec![std::mem::take(&mut new_scene)],
         ));
         for (e, plan) in &plans {
+            let mvcd = plan.decisions.iter().any(|d| d.kind == "mvcd");
             template::attach(
                 &mut template.root,
                 &race_stock.root,
+                match mvcd {
+                    true => &game_templates.race()?.root,
+                    false => &race_stock.root,
+                },
                 &race_tags,
                 facts.race_parent,
                 plan,
@@ -311,6 +381,10 @@ pub fn compose_with(
                 template::attach(
                     &mut spectator.root,
                     &spec_stock.root,
+                    match mvcd {
+                        true => &game_templates.spectator()?.root,
+                        false => &spec_stock.root,
+                    },
                     &tags,
                     facts.spectator_parent,
                     plan,
@@ -367,8 +441,16 @@ pub fn compose_with(
         let bytes = first(stock.read(dials::STOCK_ERP, scene)?, scene)?;
         let mut b = Builder::for_scene(facts, &bytes, &om_xm, &mods, &bar)?;
         b.with_donors(&stacked, &lap_counter)?;
+        let end = anim_end(stock, facts);
         let mut plans = Vec::new();
         for &i in members {
+            b.anim = anim_of(
+                end.as_deref(),
+                facts,
+                &pfx_of[i],
+                &inputs[i].addon,
+                &mut out.lines,
+            )?;
             let plan = b.add_scene_record(&inputs[i].record, &pfx_of[i], &loaded[i].sprites)?;
             plans.push((i, plan));
         }
@@ -401,6 +483,7 @@ pub fn compose_with(
     )?;
     spectator_used |= screens_out.spectator_used;
     out.lines.extend(screens_out.lines.iter().cloned());
+    out.editor = screens_out.editor.clone();
     let mut all: Vec<Res> = resources.into_values().collect();
     all.extend(scene_resources);
     if !all.is_empty() {
@@ -427,6 +510,24 @@ pub fn compose_with(
             bytes: archive(stock, target_scenes, packer)?,
         });
     }
+    for input in &templated {
+        let added = graft_templates(&mut template, input)?;
+        out.lines.push(format!(
+            "{}/{}: {} added to the HUD templates from {}, bound to {}",
+            input.addon,
+            input.key,
+            match added {
+                1 => "1 template".to_owned(),
+                n => format!("{n} templates"),
+            },
+            input.record.template.as_ref().map_or("", |t| t.file.as_str()),
+            input
+                .record
+                .template
+                .as_ref()
+                .map_or("", |t| t.view_model.as_str()),
+        ));
+    }
     out.archives.push(Built {
         file: "hud_template.erp".into(),
         erps: dials::TEMPLATE_ERPS.iter().map(|s| (*s).to_owned()).collect(),
@@ -447,8 +548,54 @@ pub fn compose_with(
     }
     out.archives
         .extend(screen_build::archives(stock, &screens_out, packer)?);
+    let unchanged = |_: &str| None;
+    let screen_base: ScreenBase = match screen_base {
+        Some(b) => &|r| b(r),
+        None => &unchanged,
+    };
+    super::screen_nodes::apply(
+        stock,
+        &yields,
+        screen_base,
+        &mut out.archives,
+        &mut out.lines,
+        packer,
+    )?;
+    super::yields::apply(stock, &yields, base, &mut out.archives, &mut out.lines, packer)?;
     cover_carriers(stock, &mut out.archives, &mut out.lines)?;
     Ok(out)
+}
+
+/// Adds the templates of a template-only record's `.ui` file to the HUD templates, each under its own
+/// name; a name the HUD templates already have is refused. Returns how many were added.
+fn graft_templates(template: &mut Pkg, input: &Input) -> Result<usize> {
+    let who = format!("{}/{}", input.addon, input.key);
+    let spec = input.record.template.as_ref().expect("a template-only record");
+    let path = input.dir.join(&spec.file);
+    let bytes = std::fs::read(&path).map_err(|e| err(format!("{who}: template {}: {e}", spec.file)))?;
+    let mut added = Pkg::parse(&bytes).map_err(|e| err(format!("{who}: {}: {e}", spec.file)))?;
+    let new: Vec<_> = crate::ui::node::root_obj(&mut added)
+        .and_then(|o| o.at_mut("Templates"))
+        .and_then(|t| t.a_mut().map(|l| l.clone()))
+        .map_err(|e| err(format!("{who}: {} has no Templates list ({e})", spec.file)))?;
+    let list = crate::ui::node::root_obj(template)?
+        .at_mut("Templates")?
+        .a_mut()?;
+    let mut count = 0;
+    for t in new.into_iter().filter(|t| t.is_node()) {
+        if list.iter().any(|o| o.is_node() && o.name() == t.name()) {
+            return Err(err(format!(
+                "{who}: the HUD templates already have a template named {}",
+                t.name()
+            )));
+        }
+        list.push(t);
+        count += 1;
+    }
+    if count == 0 {
+        return Err(err(format!("{who}: {} holds no templates", spec.file)));
+    }
+    Ok(count)
 }
 
 /// Overlays every stock resource of `archives` on every stock archive that carries it, not only on
@@ -532,6 +679,47 @@ pub fn cover_carriers(stock: &dyn Stock, archives: &mut Vec<Built>, lines: &mut 
     }
     archives.extend(added);
     Ok(())
+}
+
+/// The last name of the anim string table of the scene of `facts`, when the table is sorted: the anim
+/// names a record adds to the scene sort after it ([`clip_resources`]).
+pub(super) fn anim_end(stock: &dyn Stock, facts: &DialFacts) -> Option<String> {
+    let strtab = first(stock.read(dials::STOCK_ERP, facts.strtab).ok()?, facts.strtab).ok()?;
+    let have = animclip::read_strings(&strtab).ok()?;
+    match have.is_sorted() {
+        true => have.last().cloned(),
+        false => None,
+    }
+}
+
+/// The anim prefix of the record `pfx` of `addon` in the scene of `facts`, whose anim string table ends
+/// at `end` ([`scene::anim_prefix`]), or the refusal naming the addon whose copy of the table leaves
+/// the record no name that sorts after it.
+pub(super) fn anim_of(
+    end: Option<&str>,
+    facts: &DialFacts,
+    pfx: &str,
+    addon: &str,
+    lines: &mut Vec<String>,
+) -> Result<String> {
+    let last = end.unwrap_or_default();
+    let Some(anim) = scene::anim_prefix(end, pfx) else {
+        let kind = conflict::Kind::Clips {
+            scene: facts.scene.to_owned(),
+            last: last.to_owned(),
+        };
+        return Err(conflict::by(
+            conflict::Conflict::error(facts.strtab, kind),
+            &[addon.to_owned()],
+        ));
+    };
+    if anim != scene::ANIM_PREFIX {
+        lines.push(format!(
+            "{pfx}: the anim string table of {} already ends at {last}, so this record's anim names start {anim}",
+            facts.scene.rsplit('/').next().unwrap_or(facts.scene)
+        ));
+    }
+    Ok(anim)
 }
 
 /// The anim string table and the clips the plans put in `facts.scene`: the new names appended

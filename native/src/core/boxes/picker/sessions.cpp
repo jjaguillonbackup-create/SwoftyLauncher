@@ -1,7 +1,9 @@
 #include "core/boxes/picker/picker.hpp"
+#include "core/hooks/hooks.hpp"
 
 #include "core/runtime/runtime.hpp"
 
+#include "core/apply/content/appliers.hpp"
 #include "core/apply/moments.hpp"
 #include "core/apply/scheduler.hpp"
 #include "core/boxes/box_grid.hpp"
@@ -12,6 +14,13 @@
 namespace era_picker {
 
 namespace {
+
+void note_list(const std::string &name)
+{
+    if (name.empty())
+        return;
+    swofty_core::hooks::update_facts([&](swofty_core::hooks::Facts &f) { f.entrant_list = name; });
+}
 
 constinit SessionLines lines;
 
@@ -111,7 +120,7 @@ std::string mode_label(uintptr_t ctx)
     return {};
 }
 
-void leave_front_end(uintptr_t ctx)
+void leave_front_end(uintptr_t ctx, bool career_kept)
 {
     std::string label = mode_label(ctx);
     if (label.empty())
@@ -124,9 +133,11 @@ void leave_front_end(uintptr_t ctx)
             selected = n;
     bool box = !selected.empty() && (box_list(selected) || is_ours(selected.c_str()));
     logic::FrontEndLeave leave = logic::leaving_front_end(label, box);
-    if (leave.restore)
+    if (leave.restore && career_kept)
+        restore_lists();
+    else if (leave.restore)
         restore();
-    if (!box)
+    if (!box && !career_kept)
         clear_fuel();
     if (leave.clear_selected)
         ref<uintptr_t>(reinterpret_cast<void *>(setup), SELECTED_LIST) = 0;
@@ -157,6 +168,7 @@ void driver_career_load(uintptr_t ctx)
     if (pick.index < 0)
         stop_session_load(logic::career_stop(pick));
     ref<void *>(reinterpret_cast<void *>(setup), SELECTED_LIST) = ptrs[size_t(pick.index)];
+    note_list(names[size_t(pick.index)]);
     if (lines.driver_career.note())
         swofty::log("[era] Driver Career load: %s", pick.line.c_str());
 }
@@ -227,7 +239,8 @@ std::string grand_prix_load(uintptr_t ctx, std::string &what)
             chosen = cars[size_t(pick.index)].name;
             if (lines.grand_prix.note())
                 swofty::log("[era] Grand Prix load: %s", pick.line.c_str());
-            std::string grid = continue_grid.raise(reinterpret_cast<uint8_t *>(entrant_setup), cars[size_t(pick.index)].cars);
+            std::string grid = continue_grid.raise(reinterpret_cast<uint8_t *>(entrant_setup), cars[size_t(pick.index)].cars,
+                                                   swofty_core::apply::content::seats_for_box(chosen));
             if (!grid.empty())
                 swofty::log("[era] Grand Prix load: %s", grid.c_str());
         }
@@ -317,10 +330,14 @@ void session_load_held(LoadSeen &seen)
         !ctx)
         return;
     if (!time_trial(reinterpret_cast<void *>(ctx))) {
-        leave_front_end(ctx);
+        CareerSession career = career_session(ctx);
+        leave_front_end(ctx, career.kept);
         seen.ctx = ctx;
         seen.list = grand_prix_load(ctx, seen.what);
+        note_list(seen.list);
         seen.virtual_label = filled.label;
+        if (career.career)
+            apply_career_rules();
         return;
     }
     seen.time_trial = true;
@@ -348,6 +365,7 @@ void session_load_held(LoadSeen &seen)
     last_seen = line;
     seen.setup_mode = setup_mode;
     seen.list = selected.name;
+    note_list(selected.name);
     if (!logic::oversized(selected.cars) && !logic::oversized(first.cars)) {
         time_trial_budget(reinterpret_cast<void *>(ctx), setup);
         return;
@@ -438,6 +456,8 @@ void drop_setup_pointers()
     runtime::box_options_forget();
     box_rules.box_options_log.forget();
     box_rules.grid_log.forget();
+    box_rules.career_log.forget();
+    forget_career_rules();
     std::string line = logic::availability_drop_line(p);
     if (!line.empty() && !availability_guard.logged_dropped.exchange(true))
         swofty::log("[era] %s", line.c_str());

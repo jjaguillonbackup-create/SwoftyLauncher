@@ -116,6 +116,7 @@ void publish(const career::state::Edges &e, const SwoftyCareerState &s)
         swofty::log("[career] career.unloaded (mode %s)", mode_name(e.old_mode));
         fire(SWOFTY_EVENT_CAREER_UNLOADED, e.old_mode, 0, &s);
         swofty_core::apply::moments::career_unloaded();
+        runtime::era_career_unloaded();
     }
     if (e.loaded) {
         perf::mark("career", "loaded");
@@ -230,6 +231,8 @@ void on_flow(SwoftyContext *c)
     runtime::hub_calendar_flow(hash, to);
     runtime::load_stall_flow(hash, to, name.c_str());
     runtime::session_job_probe_flow(to, name.c_str());
+    runtime::session_loader_flow(to, name.c_str());
+    runtime::part_pool_flow(to, name.c_str());
     runtime::session_host_flow(hash, to);
     runtime::entitlements_flow(hash, to);
     runtime::testagent_flow(name, to);
@@ -242,6 +245,8 @@ void on_flow(SwoftyContext *c)
         runtime::era_session_load();
         swofty_core::apply::moments::session_load("StateLoadSession");
     }
+    if (known && to == 2 && !std::strcmp(known, "StateSession"))
+        swofty_core::apply::moments::session_running();
     runtime::session_flow(known, int(to));
     if (known && to == 1 && !std::strcmp(known, "StateUnloadSession")) {
         swofty_core::apply::moments::session_end("StateUnloadSession");

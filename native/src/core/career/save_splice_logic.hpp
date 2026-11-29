@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,41 @@ std::string entry_blocked();
 constexpr size_t MAX_KEPT = 32;
 constexpr uint64_t MAX_BODY = 64ull << 20;
 constexpr uint64_t MAX_TOTAL = 128ull << 20;
+
+// Every save the game writes (the profile, the race highlights, ...) has a root container of the one class
+// (vt_Game_SaveDataRootContainer), each with its own registered children. Only the profile's root registers the options
+// container, and the race highlights save's root registers only its own replay container, which never belongs in a profile.
+constexpr const char *PROFILE_CHILD = "options_options";
+constexpr const char *HIGHLIGHTS_CHILD = "ReplayHighlights_ReplayHighlights";
+
+// Which save root is the profile's. A root whose registered children hold PROFILE_CHILD is, and the core keeps its address.
+// Where the children do not read, a root at that address is the profile's, and with no address yet the first root the game
+// loads is: the game loads the profile at boot, before any other save.
+class ProfileRoot {
+public:
+    bool at_load(uintptr_t self, bool has_profile_child)
+    {
+        if (!self)
+            return false;
+        if (has_profile_child || !self_)
+            self_ = self;
+        return self == self_;
+    }
+
+    bool at_save(uintptr_t self, bool has_profile_child)
+    {
+        if (!self)
+            return false;
+        if (has_profile_child)
+            self_ = self;
+        return self == self_;
+    }
+
+    bool is(uintptr_t self) const { return self && self == self_; }
+
+private:
+    uintptr_t self_ = 0;
+};
 
 constexpr uint64_t fnv1a64(const char *s)
 {
@@ -168,5 +204,69 @@ inline std::vector<uint8_t> entry_bytes(const std::string &name, uint32_t bag_ty
     out.insert(out.end(), body.begin(), body.end());
     return out;
 }
+
+// The buffer the plain store's save capture copies the stream's bytes into. The game calls its append from the stream's
+// write slot, where a C++ exception would unwind through game frames, so an append that cannot allocate gives up the
+// capture instead of throwing: gave_up() holds the reason, and the buffer is released.
+template <class Alloc = std::allocator<uint8_t>> class BasicTeeBuffer {
+public:
+    constexpr explicit BasicTeeBuffer(size_t cap, const Alloc &a = Alloc()) : cap_(cap), bytes_(a) {}
+
+    void clear() noexcept
+    {
+        bytes_.clear();
+        overflow_ = false;
+        no_memory_ = false;
+    }
+
+    void release() noexcept
+    {
+        bytes_.clear();
+        bytes_.shrink_to_fit();
+    }
+
+    void append(const uint8_t *data, uint64_t size) noexcept
+    {
+        if (overflow_ || no_memory_)
+            return;
+        if (bytes_.size() + size > cap_ || bytes_.size() + size < bytes_.size()) {
+            overflow_ = true;
+            return;
+        }
+        try {
+            bytes_.insert(bytes_.end(), data, data + size);
+        } catch (...) {
+            fail();
+        }
+    }
+
+    void push(uint8_t b) noexcept
+    {
+        if (overflow_ || no_memory_)
+            return;
+        try {
+            bytes_.push_back(b);
+        } catch (...) {
+            fail();
+        }
+    }
+
+    bool overflow() const noexcept { return overflow_; }
+    bool no_memory() const noexcept { return no_memory_; }
+    const std::vector<uint8_t, Alloc> &bytes() const noexcept { return bytes_; }
+
+private:
+    void fail() noexcept
+    {
+        no_memory_ = true;
+        release();
+    }
+
+    size_t cap_;
+    bool overflow_ = false, no_memory_ = false;
+    std::vector<uint8_t, Alloc> bytes_;
+};
+
+using TeeBuffer = BasicTeeBuffer<>;
 
 }

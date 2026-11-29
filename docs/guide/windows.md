@@ -1,6 +1,6 @@
 ---
 title: Windows
-description: Set up Swofty Launcher for F1 25 on Windows, point it at the game and launch your first modded session.
+description: Set up Swofty Launcher on Windows, point it at the game and launch your first modded session.
 ---
 
 # Windows
@@ -43,7 +43,9 @@ To follow the logs as you play, select the arrow next to **Play** and choose **P
 An antivirus such as Windows Defender can delete, quarantine or block the launcher's `version.dll` and its other DLLs, and F1 25 would then run without mods.
 
 - Before the game starts, the launcher checks that the files it put in the game folder are still there. If one is missing or changed, F1 25 is not started: the game folder goes back to vanilla and a **Your antivirus removed mod files** dialog names the files.
+- When a file the launcher built for the game folder, such as a rebuilt `pitstop_24.erp`, disappears from its data folder before it is put in the game folder, **Play** names that file, says an antivirus most likely removed it, and leaves the game folder unchanged. Allow the launcher's data folder in the antivirus, then press **Play** again. It does not ask you to verify the game files.
 - When `swofty.exe` is gone from the launcher's `bin` folder, **Play** shows **Could not launch F1 25** with how to restore it from quarantine, which folder to exclude, and to reinstall the launcher if it isn't there.
+- When `swofty.exe` crashes before it writes why, **Play** says **the swofty command crashed** with its exit code, such as `0xc0000005`, and to reinstall the launcher with the [installer](/guide/installation#install-with-the-installer). Your addons and settings are kept.
 - On the EA app copy, the launcher checks offline play's `EAAntiCheat.GameServiceLauncher.exe` in the game folder 2 seconds after placing it, before it sends the EA app the launch link. If the file is gone, the EA app is not asked to start F1 25 and starts no repair: the game folder goes back to vanilla and a **Your antivirus blocked a Swofty program** dialog names the file and the folder to exclude. The same dialog ends the wait at once when the EA app logs that it can't find that file after the link.
 - When `f1op_stub.exe` alone is gone from `%LOCALAPPDATA%\Swofty\extensions\offline-play`, **Play** downloads it again, and `state\wrapper-run.log` says an antivirus most likely removed it, what to restore and what to exclude.
 - When `bin\simplified-helper.exe` is gone from Simplified for Swofty's folder, **Play** downloads and installs Simplified for Swofty again. When another addon's helper program is gone, the error names it and says to allow the addon's folder in the antivirus, then reinstall the addon.
@@ -85,13 +87,15 @@ Smart App Control on Windows 11, and app control policies on work or school PCs,
 | 1260, 786 | A Windows policy set by whoever manages the PC |
 | 225, 226 | An antivirus, see [If the mods don't load](#if-the-mods-don-t-load) |
 
+When Smart App Control blocks a Swofty file inside F1 25, Windows shows an **F1_25.exe - Bad Image** message that names the file, such as `swofty_core.dll`, with error status `0xc0e90002`. The fix is the same.
+
 Smart App Control has no exceptions for single apps. To use the launcher, turn it off:
 
 1. Open **Windows Security** > **App & browser control** > **Smart App Control settings**.
 2. Select **Off**.
 3. Press **Play** again.
 
-On some versions of Windows, Smart App Control can only be turned back on by resetting Windows. Microsoft Defender Antivirus keeps protecting the PC with it off. To keep Smart App Control on, play F1 25 from Steam, without mods.
+On Windows 11 25H2 and 26H2, and 24H2 build 26100.8116 or later, with current updates, Smart App Control can be turned back on in the same **Smart App Control settings** page without resetting Windows. Older builds can only turn it back on by resetting Windows. Microsoft Defender Antivirus keeps protecting the PC with it off. To keep Smart App Control on, play F1 25 from Steam, without mods.
 
 If Smart App Control is already off, a policy set by whoever manages the PC blocked the program. They can allow the launcher folder and the game folder.
 

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::*;
 use swofty_core::catalog::publishers::{self, Creator};
 use swofty_core::catalog::stars::{self};
+use swofty_core::catalog::withdrawn;
 use swofty_core::catalog::{self, Addon, Trouble, Update};
 use swofty_core::updates::release::current_version;
 use swofty_i18n::{tr, trf, trn};
@@ -41,12 +42,17 @@ pub(super) fn images<'a>(
         .collect()
 }
 
-pub(super) fn avatar_dir(root: &Path) -> std::path::PathBuf {
+pub(crate) fn avatar_dir(root: &Path) -> std::path::PathBuf {
     root.join(catalog::CACHE_DIR).join(AVATARS_DIR)
 }
 
-pub(super) fn fetch(root: &Path, shown: Vec<Addon>, known: BTreeSet<String>) -> Fetched {
-    let (addons, error) = match catalog::fetch(root) {
+pub(super) fn fetch(
+    root: &Path,
+    source: &catalog::Feed,
+    shown: Vec<Addon>,
+    known: BTreeSet<String>,
+) -> Fetched {
+    let (addons, error) = match catalog::fetch_feed(root, source) {
         Ok(addons) => (Some(addons), None),
         Err(e) => (None, Some(e)),
     };
@@ -129,20 +135,35 @@ impl Browser {
         if !b.feed.begin_fetch() {
             return;
         }
-        let root = needs.store.root.clone();
+        let store = needs.store.clone();
+        let root = store.root.clone();
         let shown = b.addons.clone();
+        let source = b.source.clone();
         let known = b.icons.keys().chain(b.avatars.keys()).cloned().collect();
         let started = Instant::now();
         cx.spawn(async move |this, cx| {
             let fetched = cx
                 .background_executor()
-                .spawn(async move { fetch(&root, shown, known) })
+                .spawn(async move { fetch(&root, &source, shown, known) })
                 .await;
+            let listed = fetched.addons.clone();
             this.update(cx, |host, cx| {
                 let (b, needs) = host.split();
                 b.take_fetched(&needs.store.root, fetched, started.elapsed());
                 b.sync_updates(needs.library);
                 Self::sync_stars(host, cx);
+                cx.notify();
+            })
+            .ok();
+            let Some(listed) = listed else {
+                return;
+            };
+            let checks = cx
+                .background_executor()
+                .spawn(async move { withdrawn::refresh(&store, &listed) })
+                .await;
+            this.update(cx, |host, cx| {
+                host.split().0.withdrawn = checks;
                 cx.notify();
             })
             .ok();
@@ -341,17 +362,18 @@ impl Browser {
     }
 
     pub(super) fn fetch_details<H: Host<Self>>(host: &mut H, id: &str, cx: &mut Context<H>) {
-        let (b, _) = host.split();
+        let (b, needs) = host.split();
         if !b.loading.insert(id.to_owned()) {
             return;
         }
+        let root = needs.store.root.clone();
         let id = id.to_owned();
         let started = Instant::now();
         cx.spawn(async move |this, cx| {
             let job = id.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { catalog::fetch_one(&job) })
+                .spawn(async move { catalog::fetch_one(&root, &job) })
                 .await;
             this.update(cx, |host, cx| {
                 let (b, needs) = host.split();
@@ -413,8 +435,13 @@ impl Shell {
         self.browser.updates.iter().find(|u| u.id == id)
     }
 
+    /// Whether the registry withdrew the version of `m` that is installed ([`withdrawn`]).
+    pub(crate) fn withdrawn(&self, m: &swofty_core::manifest::AddonManifest) -> bool {
+        !self.store.is_builtin(&m.id) && self.browser.withdrawn.is_withdrawn(&m.id, &m.version)
+    }
+
     pub(super) fn installed_version(&self, id: &str) -> Option<semver::Version> {
-        installed_version(&self.library, id)
+        installed_version(self.browser_library(), id)
     }
 
     pub(super) fn open_details(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

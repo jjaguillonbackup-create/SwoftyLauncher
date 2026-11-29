@@ -395,6 +395,7 @@ impl Library {
             .profile_names()
             .unwrap_or_default()
             .into_iter()
+            .filter(|name| !swofty_core::online::multiplayer::matching::is_room_profile(name))
             .map(|name| {
                 let p = store.profile(&name).unwrap_or_else(|_| Profile::new(&name));
                 ProfileItem {
@@ -433,6 +434,26 @@ impl Library {
             entries,
             loaded: Instant::now(),
             unsaved_order,
+        }
+    }
+
+    /// The addons of a game that keeps them in its own store, as the Addon Browser reads a library: no
+    /// profiles, panels or folders.
+    pub fn of_game(game: &str, addons: Vec<AddonItem>) -> Self {
+        Self {
+            tracks_page: None,
+            rebuild: Vec::new(),
+            profile: Profile::new(game),
+            addons,
+            profiles: Vec::new(),
+            sections: Vec::new(),
+            registry: Registry::default(),
+            error: None,
+            broken: Vec::new(),
+            folders: Folders::default(),
+            entries: Vec::new(),
+            loaded: Instant::now(),
+            unsaved_order: false,
         }
     }
 

@@ -22,8 +22,8 @@ pub const FLOW_FRONTEND: &str = "2025_asset_groups/ui_package/flow_frontend.erp"
 pub const REPLAY_SCREEN_ERP: &str = "2025_asset_groups/ui_package/screens/replays_and_highlights.erp";
 pub const SPECTATOR_ERP: &str = "2025_asset_groups/ui_package/screens/hud_spectator_2.erp";
 
-/// The host of every screen record: the bottom cap of the standings board, the one unit scene of the
-/// board with a quad mesh of its own.
+/// The scene every screen record's host is made from ([`host_scene`]): the bottom cap of the standings
+/// board, the one unit scene of the board with a quad mesh of its own.
 pub const CAP: &str = "eaid://ui_package/art/osd/units/driver_position_table/driver_position_bottom_cap.idf";
 pub const CAP_MESH: &str = "pill_base";
 pub const CAP_NULL: &str = "driver_group";
@@ -419,6 +419,12 @@ impl ScreenFacts {
     }
 }
 
+/// The record's own host scene: a copy of the cap that holds only that record's root and editor
+/// copy, which every screen the record is on instances.
+pub fn host_scene(pfx: &str) -> String {
+    format!("{}_{pfx}.idf", CAP.strip_suffix(".idf").unwrap_or(CAP))
+}
+
 /// One screen a record shows its elements on, with the leaf that shows it there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
@@ -458,6 +464,16 @@ pub fn targets(rec: &HudElement) -> Result<Option<Vec<Target>>> {
     }];
     for (k, v) in &rec.also {
         let facts = ScreenFacts::parse(&serde_json::Value::String(k.clone()))?;
+        // also.<the record's own screen> carries only hide: elements kept off that screen
+        if out[0].facts.key == facts.key {
+            if v.show.is_some() || v.hide.is_empty() {
+                return Err(err(format!(
+                    "also.{k}: the record's own screen takes only hide here (show is the record's show)"
+                )));
+            }
+            out[0].hide = v.hide.clone();
+            continue;
+        }
         let show = show_of(v.show.as_ref(), &format!("also.{k}"))?;
         if out.iter().any(|t| t.facts.key == facts.key) {
             return Err(err(format!("also.{k}: the record already targets {k}")));
@@ -474,6 +490,25 @@ pub fn targets(rec: &HudElement) -> Result<Option<Vec<Target>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn also_on_the_own_screen_hides_elements_there() {
+        let rec: HudElement = serde_json::from_value(serde_json::json!({
+            "screen": "replay", "prefix": "vmkq", "show": { "view_model": "view_model_data.hud_q_on" },
+            "also": { "replay": { "hide": ["win"] },
+                      "standings": { "show": { "view_model": "view_model_data.hud_q_on" }, "hide": ["all"] } },
+            "elements": []
+        }))
+        .unwrap();
+        let t = targets(&rec).unwrap().unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].facts.key, "replay");
+        assert_eq!(t[0].hide, vec!["win".to_owned()]);
+        assert_eq!(t[1].hide, vec!["all".to_owned()]);
+        let mut bad = rec.clone();
+        bad.also.get_mut("replay").unwrap().show = rec.show.clone();
+        assert!(targets(&bad).is_err());
+    }
 
     #[test]
     fn the_presets_have_the_measured_shape() {

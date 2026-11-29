@@ -51,7 +51,7 @@ pub(super) fn installed_since(
     fresh.into_iter().map(|(id, _)| id.clone()).collect()
 }
 
-pub(super) const ADDON_DOCS: &str = "https://f1.swofty.net/reference/addons/";
+pub(super) const ADDON_DOCS: &str = "https://launcher.swofty.net/reference/addons/";
 
 pub(super) fn drop_choice(
     icon: IconName,
@@ -139,6 +139,23 @@ pub(super) fn import_all(
                 let Some(importer) = registry.get(&id).and_then(|e| e.addon.importer()) else {
                     continue;
                 };
+                let mut kept = Vec::new();
+                for path in paths {
+                    match import::other_game(&path) {
+                        Some(why) => {
+                            crate::app::app_log::action("import")
+                                .addon(&id)
+                                .file(&path)
+                                .failed(&why);
+                            failed.push(why);
+                        }
+                        None => kept.push(path),
+                    }
+                }
+                if kept.is_empty() {
+                    continue;
+                }
+                let paths = kept;
                 let game = game_files.get_or_insert_with(|| game(store, install));
                 let result = host(store, &id, profile, game.as_ref()).and_then(|h| {
                     importer
@@ -166,6 +183,9 @@ impl Shell {
         self.overlays.dropping = false;
         if paths.is_empty() {
             return;
+        }
+        if self.games.side().is_some() {
+            return self.install_side(paths, window, cx);
         }
         let store = self.store.clone();
         let registry = self.library.registry.clone();
@@ -385,9 +405,16 @@ impl Shell {
                             .text_size(px(13.))
                             .line_height(px(19.))
                             .text_color(p.text_muted)
-                            .child(tr(
-                                "Addon folders, .swoftyaddon files, zip and rar archives, track packages and the files your addons import.",
-                            )),
+                            .child(match self.games.side() {
+                                Some(side) => trf!(
+                                    "Addon folders and zip archives for {game}; they come on when they are installed.",
+                                    game = side.def.info.name
+                                ),
+                                None => tr(
+                                    "Addon folders, .swoftyaddon files, zip and rar archives, track packages and the files your addons import.",
+                                )
+                                .to_owned(),
+                            }),
                     ),
             )
     }

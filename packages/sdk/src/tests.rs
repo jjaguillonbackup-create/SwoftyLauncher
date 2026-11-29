@@ -40,7 +40,7 @@ fn layout_matches_header() {
     assert_eq!(std::mem::offset_of!(SwoftyApi, popup), 128);
     assert_eq!(std::mem::offset_of!(SwoftyApi, lang), 136);
     assert_eq!(std::mem::offset_of!(SwoftyApi, career_content), 144);
-    assert_eq!(std::mem::size_of::<SwoftyLang>(), 40);
+    assert_eq!(std::mem::size_of::<SwoftyLang>(), 56);
     assert_eq!(std::mem::size_of::<SwoftyCareer>(), 80);
     assert_eq!(std::mem::offset_of!(SwoftyCareer, block), 64);
     assert_eq!(std::mem::size_of::<SwoftyCareerStart>(), 80);
@@ -110,6 +110,10 @@ fn layout_matches_header() {
         "const SwoftyPopup *popup;",
         "const SwoftyLang *lang;",
         "} SwoftyLang;",
+        "#define SWOFTY_RADIO_VERSION 1",
+        "#define SWOFTY_RADIO_TEXT_BYTES 240",
+        "} SwoftyRadioLine;",
+        "SwoftyCoreRadio(void);",
         "#define SWOFTY_EVENT_CAREER_STARTING \"career.starting\"",
         "SWOFTY_CAREER_START_CONTINUE = 2",
         "} SwoftyCareerStart;",
@@ -129,13 +133,20 @@ fn layout_matches_header() {
         "SwoftyCoreRegistry(void);",
         "#define SWOFTY_MEM_VERSION 1",
         "SwoftyCoreMem(void);",
+        "#define SWOFTY_GAME_ASSETS_VERSION 1",
+        "SwoftyCoreGameAssets(void);",
+        "int (*load_image_rgba)(const char *id, uint32_t width, uint32_t height, const void *rgba);",
         "} SwoftyEraBox;",
         "#define SWOFTY_EVENT_CAREER_HUB \"career.hub\"",
         "} SwoftyCareerState;",
         "#define SWOFTY_EVENT_SESSION_START \"session.start\"",
         "#define SWOFTY_TELEMETRY_VERSION 2",
         "#define SWOFTY_EVENT_TELEMETRY_OVERTAKE \"telemetry.overtake\"",
-        "#define SWOFTY_OVERLAY_VERSION 3",
+        "#define SWOFTY_OVERLAY_VERSION 6",
+        "uint32_t joy_pressed;",
+        "void (*polygon_concave)(SwoftyPaint *paint, const float *xy, uint32_t count, uint32_t rgba);",
+        "#define SWOFTY_LANG_VERSION 2",
+        "SwoftyCoreLangVersion(void);",
         "} SwoftyInput;",
         "} SwoftyTextStyle;",
         "SWOFTY_DB_BOOL = 5",
@@ -181,6 +192,10 @@ fn template_headers_match() {
         OVERLAY_UI_HEADER
     );
     assert_eq!(
+        include_str!("../../../templates/addon/native/include/swofty/overlay_path.hpp"),
+        OVERLAY_PATH_HEADER
+    );
+    assert_eq!(
         include_str!("../../../templates/addon/native/include/swofty/telemetry.hpp"),
         TELEMETRY_HEADER
     );
@@ -195,6 +210,10 @@ fn template_headers_match() {
     assert_eq!(
         include_str!("../../../templates/addon/native/include/swofty/storage.hpp"),
         STORAGE_HEADER
+    );
+    assert_eq!(
+        include_str!("../../../templates/addon/native/include/swofty/game_assets.hpp"),
+        GAME_ASSETS_HEADER
     );
     assert_eq!(
         include_str!("../../../templates/addon/native/include/swofty/career.hpp"),
@@ -252,6 +271,10 @@ fn template_headers_match() {
     assert_eq!(
         include_str!("../../../templates/addon/native/include/swofty/hud_leaves.hpp"),
         HUD_LEAVES_HEADER
+    );
+    assert_eq!(
+        include_str!("../../../templates/addon/native/include/swofty/hud_slot.hpp"),
+        HUD_SLOT_HEADER
     );
     assert_eq!(
         include_str!("../../../templates/addon/native/include/swofty/log_csv.hpp"),
@@ -348,8 +371,20 @@ fn stdlib_headers_wrap_every_call() {
         "inline bool v3()",
         "inline Input input(",
         "inline Result focus(",
+        "inline bool v5()",
+        "inline Result load_font(",
+        "inline Result load_font_memory(",
+        "inline void polygon_concave(",
+        "std::string_view font;",
+        "inline bool v6()",
+        "bool joy_hit(uint32_t button) const",
+        "bool joy_held(uint32_t button) const",
+        "bool any_pressed() const",
     ] {
         assert!(OVERLAY_HEADER.contains(name), "{name}");
+    }
+    for name in ["struct PathVertex", "inline uint32_t flatten_path("] {
+        assert!(OVERLAY_PATH_HEADER.contains(name), "{name}");
     }
     for name in [
         "namespace swofty::overlay::ui {",
@@ -392,4 +427,62 @@ fn stdlib_headers_wrap_every_call() {
     ] {
         assert!(STORAGE_HEADER.contains(name), "{name}");
     }
+}
+
+#[test]
+fn radio_constants_match_header() {
+    let define = |name: &str| -> i64 {
+        let prefix = format!("#define {name} ");
+        let line = HEADER
+            .lines()
+            .find(|l| l.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("{name}"));
+        let value = line[prefix.len()..].trim();
+        match value.strip_prefix("0x") {
+            Some(hex) => i64::from_str_radix(hex, 16).unwrap(),
+            None => value.parse().unwrap(),
+        }
+    };
+    assert_eq!(define("SWOFTY_RADIO_VERSION"), RADIO_VERSION as i64);
+    assert_eq!(define("SWOFTY_RADIO_TEXT_BYTES"), RADIO_TEXT_BYTES as i64);
+    assert_eq!(define("SWOFTY_RADIO_AUDIO_BYTES"), RADIO_AUDIO_BYTES as i64);
+    assert_eq!(define("SWOFTY_RADIO_DRIVER_BYTES"), RADIO_DRIVER_BYTES as i64);
+    assert_eq!(define("SWOFTY_RADIO_ADDON_BYTES"), RADIO_ADDON_BYTES as i64);
+    assert_eq!(define("SWOFTY_RADIO_NO_CAR"), RADIO_NO_CAR as i64);
+    assert_eq!(define("SWOFTY_RADIO_MIN_MS"), RADIO_MIN_MS as i64);
+    assert_eq!(define("SWOFTY_RADIO_MAX_MS"), RADIO_MAX_MS as i64);
+    assert_eq!(define("SWOFTY_RADIO_RATE_LINES"), RADIO_RATE_LINES as i64);
+    assert_eq!(define("SWOFTY_RADIO_RATE_WINDOW_MS"), RADIO_RATE_WINDOW_MS as i64);
+    assert_eq!(define("SWOFTY_RADIO_QUEUE_LINES"), RADIO_QUEUE_LINES as i64);
+    assert_eq!(define("SWOFTY_RADIO_WAIT_MS"), RADIO_WAIT_MS as i64);
+    for (name, value) in [
+        ("SWOFTY_RADIO_OK = 0", RADIO_OK),
+        ("SWOFTY_RADIO_OFF = 1", RADIO_OFF),
+        ("SWOFTY_RADIO_NO_ADDON = 2", RADIO_NO_ADDON),
+        ("SWOFTY_RADIO_BAD_TEXT = 3", RADIO_BAD_TEXT),
+        ("SWOFTY_RADIO_TOO_LONG = 4", RADIO_TOO_LONG),
+        ("SWOFTY_RADIO_BAD_AUDIO = 5", RADIO_BAD_AUDIO),
+        ("SWOFTY_RADIO_BAD_SPEAKER = 6", RADIO_BAD_SPEAKER),
+        ("SWOFTY_RADIO_RATE_LIMITED = 7", RADIO_RATE_LIMITED),
+        ("SWOFTY_RADIO_FULL = 8", RADIO_FULL),
+        ("SWOFTY_RADIO_UNKNOWN = 9", RADIO_UNKNOWN),
+    ] {
+        assert!(HEADER.contains(name), "{name}");
+        assert_eq!(name.rsplit("= ").next().unwrap().parse::<i32>().unwrap(), value);
+    }
+    assert!(HEADER.contains("SWOFTY_RADIO_ENGINEER = 0"));
+    assert!(HEADER.contains("SWOFTY_RADIO_DRIVER = 1"));
+    assert!(HEADER.contains("SWOFTY_RADIO_OTHER = 0"));
+    assert!(HEADER.contains("SWOFTY_RADIO_STRATEGY = 1"));
+    assert!(HEADER.contains("SWOFTY_RADIO_INCIDENT = 2"));
+    assert_eq!(
+        (
+            RADIO_ENGINEER,
+            RADIO_DRIVER,
+            RADIO_OTHER,
+            RADIO_STRATEGY,
+            RADIO_INCIDENT
+        ),
+        (0, 1, 0, 1, 2)
+    );
 }

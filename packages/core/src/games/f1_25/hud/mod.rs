@@ -19,12 +19,15 @@ pub mod model;
 pub mod motion;
 pub mod scene;
 pub mod screen_build;
+pub mod screen_nodes;
 pub mod screens;
+pub mod slots;
 pub mod stock_edit;
 pub mod template;
 pub mod textures;
 pub mod units;
 pub mod walk;
+pub mod yields;
 
 use std::path::{Path, PathBuf};
 
@@ -37,12 +40,13 @@ use crate::{Error, Result};
 
 mod composer;
 mod inputs;
+mod rewrite;
 mod sprites;
 mod stock;
 
 use composer::first;
 pub use composer::{archive, clip_resources, compose, compose_with, cover_carriers};
-pub use inputs::{inputs_of, prefix_for};
+pub use inputs::{inputs_of, prefix_for, read, shared_records};
 use sprites::art_bounds;
 pub use stock::{GameStock, Layered, Stock};
 
@@ -53,6 +57,10 @@ fn err(msg: impl std::fmt::Display) -> Error {
 /// An edit another part of the launcher makes to the HUD template, applied to the template before the
 /// composer adds its nodes (the ADDONS MFD page).
 pub type TemplateBase<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<u8>>;
+
+/// The edit another part of the launcher makes to a game screen a yield record's `stock_nodes` name,
+/// by the screen's resource name (the popup gate on persistent.ui).
+pub type ScreenBase<'a> = &'a dyn Fn(&str) -> Option<TemplateBase<'a>>;
 
 /// One record to compose.
 #[derive(Debug, Clone)]
@@ -75,6 +83,8 @@ pub struct Built {
 pub struct Output {
     pub archives: Vec<Built>,
     pub lines: Vec<String>,
+    /// The standings board makes HUD customisation's tree too big.
+    pub editor: Option<walk::EditorOver>,
 }
 
 impl Output {

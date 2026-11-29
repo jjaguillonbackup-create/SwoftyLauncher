@@ -66,6 +66,15 @@ enum class CoreSetId : uint8_t {
     resume_gate,
     tyre_curve,
     anim_clip_time,
+    marshal_lights,
+    anim_packet_time,
+    speech,
+    vehicle_override,
+    phys_nonfinite,
+    ai_marker_cap,
+    collision_pool,
+    box_videos,
+    f1_world_tiles,
     count,
 };
 
@@ -125,6 +134,15 @@ constexpr std::array<std::string_view, CORE_SET_COUNT> CORE_SET_NAMES = {
     "resume_gate",
     "tyre_curve",
     "anim_clip_time",
+    "marshal_lights",
+    "anim_packet_time",
+    "speech",
+    "vehicle_override",
+    "phys_nonfinite",
+    "ai_marker_cap",
+    "collision_pool",
+    "box_videos",
+    "f1_world_tiles",
 };
 
 constexpr std::string_view core_set_name(CoreSetId id) { return CORE_SET_NAMES[size_t(id)]; }
@@ -171,6 +189,7 @@ constexpr std::array<CoreSetId, CORE_SET_COUNT - 1> COMMIT_ORDER = {
     CoreSetId::estimate_laptime,
     CoreSetId::red_flag_recompute,
     CoreSetId::box_grid,
+    CoreSetId::box_videos,
     CoreSetId::quali_tyres,
     CoreSetId::gp_continue,
     CoreSetId::track_list_guard,
@@ -183,6 +202,14 @@ constexpr std::array<CoreSetId, CORE_SET_COUNT - 1> COMMIT_ORDER = {
     CoreSetId::resume_gate,
     CoreSetId::tyre_curve,
     CoreSetId::anim_clip_time,
+    CoreSetId::marshal_lights,
+    CoreSetId::anim_packet_time,
+    CoreSetId::speech,
+    CoreSetId::vehicle_override,
+    CoreSetId::phys_nonfinite,
+    CoreSetId::ai_marker_cap,
+    CoreSetId::collision_pool,
+    CoreSetId::f1_world_tiles,
 };
 
 constexpr bool settles(CoreSetId id) { return id != CoreSetId::garage_placement; }

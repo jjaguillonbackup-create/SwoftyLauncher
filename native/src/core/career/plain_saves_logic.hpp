@@ -17,6 +17,7 @@
 
 #include "core/career/save_splice_logic.hpp"
 #include "core/runtime/durable_file.hpp"
+#include "core/runtime/os_error_logic.hpp"
 #include "core/runtime/json.hpp"
 
 // Pure logic of the plain save store (plain_saves.cpp): the launcher's own copy of every root container of the
@@ -40,6 +41,33 @@ constexpr const char *INJECT = "inject.json";
 constexpr const char *INJECTED = "injected.json";
 constexpr const char *INJECT_APPLYING = "inject.applying.json";
 constexpr size_t MAX_SCAN = 4096;
+
+// A career save stuck in the "session already ran" load loop passes StateLoadSession again and again, and every pass makes the
+// save change. `note` counts consecutive passes, a normal load `reset`s the count; from the THRESHOLD-th on, `paused` holds and no new generation is
+// written, so the restore points from before the loop survive the launcher's pruning.
+struct LoadLoop {
+    static constexpr int THRESHOLD = 3;
+    int passes = 0;
+
+    bool paused() const { return passes >= THRESHOLD; }
+
+    bool first_pass() const { return passes == 1; }
+
+    // Count one pass; true only for the pass that pauses the writes.
+    bool note()
+    {
+        passes++;
+        return passes == THRESHOLD;
+    }
+
+    // A load that moved on: the count restarts. True when this lifts a pause.
+    bool reset()
+    {
+        bool was = paused();
+        passes = 0;
+        return was;
+    }
+};
 
 inline std::string hex16(uint64_t v)
 {
@@ -204,6 +232,19 @@ inline Settings parse_settings(std::string_view text)
     return s;
 }
 
+// The root settings.json names beside a launcher_saves block is the plain store of the profile's launcher saves. A session
+// run once on the copy's own save (SWOFTY_LAUNCHER_SAVES=off) plays another save and leaves that store alone: why, or ""
+// when the root is the session's.
+inline std::string off_for_session(std::string_view settings_text, std::string_view launcher_saves)
+{
+    json::Value doc;
+    if (launcher_saves != "off" || settings_text.empty() || !json::parse(std::string(settings_text), doc) ||
+        doc.type != json::Value::Obj || doc["launcher_saves"].type == json::Value::Null)
+        return {};
+    return "this session runs on the copy's own save (SWOFTY_LAUNCHER_SAVES=off), and the root is the plain store of the "
+           "profile's launcher saves";
+}
+
 // ---- manifests ----
 
 struct Slot {
@@ -361,20 +402,25 @@ public:
         std::error_code ec;
         fs::create_directories(dir / CONTAINERS, ec);
         if (ec)
-            return why = "could not create " + dir.string() + ": " + ec.message(), 0;
+            return why = "could not create " + dir.string() + runtime::os_error::suffix(runtime::os_error::text(ec)), 0;
         for (const Body &b : bodies) {
             if (!b.bytes)
                 return why = "container " + b.name + " has no bytes", 0;
             if (!runtime::durable::write_file(dir / CONTAINERS / container_file(b.name), b.bytes->data(), b.bytes->size()))
-                return why = "could not write container " + b.name, 0;
+                return why = "could not write container " + b.name + runtime::os_error::suffix(runtime::os_error::last_write()),
+                       0;
         }
         runtime::durable::sync_dir(dir / CONTAINERS);
         if (!runtime::durable::write_file(dir / MANIFEST, manifest_json(n, h, bodies)))
-            return why = "could not write the manifest of generation " + std::to_string(n), 0;
+            return why = "could not write the manifest of generation " + std::to_string(n) +
+                         runtime::os_error::suffix(runtime::os_error::last_write()),
+                   0;
         runtime::durable::sync_dir(dir);
         runtime::durable::sync_dir(root_ / GENERATIONS);
         if (!runtime::durable::write_file(root_ / CURRENT, std::to_string(n) + "\n"))
-            return why = "could not move CURRENT to generation " + std::to_string(n), 0;
+            return why = "could not move CURRENT to generation " + std::to_string(n) +
+                         runtime::os_error::suffix(runtime::os_error::last_write()),
+                   0;
         return n;
     }
 
@@ -443,8 +489,26 @@ inline std::optional<std::vector<uint8_t>> read_container(const Root &root, uint
     return bytes;
 }
 
-// The newest generation that a session with the core wrote at a profile save (rule 2), walking back from CURRENT.
-inline std::optional<Manifest> newest_core_save(const Root &root)
+// Whether a generation is of the profile save. An older core also wrote one at a save of another kind, the race
+// highlights: its registered containers are that save's own (HIGHLIGHTS_CHILD) and none of the profile's, which always has
+// the options container and every game mode's pair. A generation that lists no registered container (the EA app copy's)
+// holds only the kept ones and counts.
+inline bool profile_generation(const Manifest &m)
+{
+    bool registered = false;
+    for (const Entry &e : m.containers) {
+        if (!e.registered)
+            continue;
+        if (e.name == sp::PROFILE_CHILD || !pair_of(e.name).empty())
+            return true;
+        registered = true;
+    }
+    return !registered;
+}
+
+// The newest generation that a session with the core wrote at a profile save (rule 2), walking back from CURRENT. A save
+// generation of another save is passed over, and its number added to `other` when given.
+inline std::optional<Manifest> newest_core_save(const Root &root, std::vector<uint64_t> *other = nullptr)
 {
     auto cur = root.current();
     if (!cur)
@@ -455,8 +519,12 @@ inline std::optional<Manifest> newest_core_save(const Root &root)
         if (*it > *cur)
             continue;
         auto m = read_generation(root, *it);
-        if (m && m->event == "save" && !m->session.empty())
+        if (!m || m->event != "save" || m->session.empty())
+            continue;
+        if (profile_generation(*m))
             return m;
+        if (other)
+            other->push_back(m->generation);
     }
     return std::nullopt;
 }
@@ -477,11 +545,17 @@ struct PutBack {
     std::vector<Skip> skipped;
 };
 
+// The containers a put-back may add to the kept set: either half of a game mode's pair, and the career snapshots' own entry.
+// A registered container that is not a mode's would never be written back (the save leaves out a kept name the root
+// registers), and anything else (the race highlights' replay container of an older core's generation) is not the profile's.
+inline bool restorable(const std::string &name) { return !pair_of(name).empty() || name == sp::ENTRY_NAME; }
+
 // Rule 2: the containers of that save generation the tree the game just loaded lacks, matched by name. `tree` maps each
 // container the tree holds to the SHA-256 of its bytes ("" when they are not known). A container the tree has is never
 // replaced, and what the newest save generation does not hold (a deletion, or a container that never was) is not brought
 // back from an older one. The halves of a mode's pair come back together or not at all: when one half is absent and the
-// other is present, the absent one comes back only if the present one is byte for byte the one in that generation.
+// other is present, the absent one comes back only if the present one is byte for byte the one in that generation. Only a
+// restorable container comes back.
 inline PutBack put_back(const Manifest &newest, const std::map<std::string, std::string> &tree)
 {
     PutBack out;
@@ -489,6 +563,10 @@ inline PutBack put_back(const Manifest &newest, const std::map<std::string, std:
     for (const Entry &e : newest.containers) {
         if (tree.count(e.name) || !taken.insert(e.name).second)
             continue;
+        if (!restorable(e.name)) {
+            out.skipped.push_back({e.name, "it is not a game mode's container"});
+            continue;
+        }
         std::string pair = pair_of(e.name);
         if (!pair.empty()) {
             const Entry *bad = nullptr;

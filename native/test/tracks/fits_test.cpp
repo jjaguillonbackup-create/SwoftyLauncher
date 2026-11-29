@@ -14,6 +14,13 @@ int main()
     expect(!trk::parse_facts(R"({"version": 2})", &why).loaded && why.find("version 2") != std::string::npos,
            "a version 2 file is not read");
     expect(!trk::parse_facts("[1]", &why).loaded, "a file that isn't an object is not read");
+    {
+        trk::Facts v = trk::parse_facts(
+            R"({"version":1,"profile":"p","tracks":{"ring":{"video":"track_map/swofty/mod.x/ring.bk2"},"plain":{}}})", &why);
+        const trk::TrackFacts *ring = v.track("ring"), *plain = v.track("plain");
+        expect(ring && ring->video == "track_map/swofty/mod.x/ring.bk2" && plain && plain->video.empty(),
+               "a track's video is read from the facts, and is empty without one");
+    }
     std::string line;
     expect(!trk::facts_profile_matches(facts, "Other", &line) &&
                line == "[tracks] track-facts.json is for profile Classic Seasons; this build is Other: no facts",
@@ -50,6 +57,21 @@ int main()
     grid_only.cars = 24;
     f = trk::fits(grid_only, *base.by_code("bahrain"), trk::Mode::grand_prix, &facts);
     expect(f.ok, "24 cars clamp to the install grid of 22: a 22-slot world fits");
+
+    trk::BoxInfo era = cs2016(10);
+    era.own_world = "e1950";
+    era.world_checked = true;
+    era.world_tracks = {"melbourne"};
+    expect(trk::worlds_for(facts, era) == std::vector<std::string>{"e1950"}, "a box that names its world loads that one");
+    expect(trk::fits(era, *base.by_code("melbourne"), trk::Mode::grand_prix, &facts).ok,
+           "a track whose folder holds the box's world fits");
+    f = trk::fits(era, *base.by_code("bahrain"), trk::Mode::grand_prix, nullptr);
+    expect(!f.ok && f.rule == trk::Rule::world && f.what == "e1950" &&
+               f.reason.find("environment_package/tracks/bahrain/wep/bahrain_e1950.erp") != std::string::npos,
+           "a track without the archive is left out, facts or none");
+    era.world_checked = false;
+    expect(trk::fits(era, *base.by_code("bahrain"), trk::Mode::grand_prix, nullptr).ok,
+           "when the core did not look, the world rule passes");
 
     trk::BoxInfo f1990 = cs2016(10);
     f1990.package = "swofty.f1-1990/f1_1990";
@@ -353,6 +375,29 @@ int main()
            "a world no track holds (facts from a launcher that didn't scan it) has no facts and passes");
     f = trk::fits(bcs, *base.by_code("okayama"), trk::Mode::grand_prix, &mugello);
     expect(f.ok, "a box whose world the track holds isn't touched by the world rule");
+
+    {
+        trk::Base career = cs_base();
+        for (auto &t : career.tracks)
+            if (t.code == "okayama")
+                t.career_only = true;
+        trk::BaseTrack *only = nullptr;
+        for (auto &t : career.tracks)
+            if (t.code == "okayama")
+                only = &t;
+        for (trk::Mode mode : {trk::Mode::grand_prix, trk::Mode::time_trial})
+            for (trk::BoxInfo b : {cs2016(), cs2016(12), bcs}) {
+                f = trk::fits(b, *only, mode, &mugello);
+                expect(!f.ok && f.rule == trk::Rule::career_only && f.reason == "career only",
+                       std::string("a career-only track fits no box: ") + trk::mode_name(mode) + " in " + b.package);
+            }
+        d = trk::decide(only, bcs, trk::Mode::grand_prix, trk::fits(bcs, *only, trk::Mode::grand_prix, &mugello), "");
+        expect(!d.ok && d.title == "Okayama can't run in " + bcs.package && d.body == "It is raced in careers only." &&
+                   d.line == "[tracks] guard: mod.okayama/okayama in " + bcs.package + " (grand_prix): refused (career only)",
+               "the guard's popup and refusal line for a career-only track");
+        f = trk::fits(cs2016(), *career.by_code("melbourne"), trk::Mode::grand_prix, &mugello);
+        expect(f.ok, "the other tracks are not touched by career_only");
+    }
 
     printf("%s\n", fails ? "fits_test: FAILED" : "fits_test: all passed");
     return fails ? 1 : 0;
