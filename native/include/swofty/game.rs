@@ -23,6 +23,11 @@ pub struct Binding {
 }
 
 #[repr(C)]
+pub struct AssistProfile {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
 pub struct CarAssists {
     _opaque: [u8; 0],
 }
@@ -138,12 +143,27 @@ pub struct DepartmentData {
 }
 
 #[repr(C)]
+pub struct DifficultySystem {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
 pub struct DriverRecord {
     _opaque: [u8; 0],
 }
 
 #[repr(C)]
+pub struct ExpectedGear {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
 pub struct FEHomeViewModel {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct GameMfdSystem {
     _opaque: [u8; 0],
 }
 
@@ -154,6 +174,26 @@ pub struct GdbTableCursor {
 
 #[repr(C)]
 pub struct GdbValueSlot {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct MfdGroup {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct MfdInstance {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct MfdName {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct MfdPanel {
     _opaque: [u8; 0],
 }
 
@@ -4558,6 +4598,7 @@ pub type Game_Apply_PresetTeamName_t = unsafe extern "C" fn(game_mode: *mut c_vo
 pub type Game_Apply_PresetTimeOfDay_t = unsafe extern "C" fn(game_mode: *mut c_void, prefix: *const c_char);
 pub type Game_Apply_PresetTrackName_t = unsafe extern "C" fn(game_mode: *mut c_void, prefix: *const c_char);
 pub type Game_Apply_PresetWeather_t = unsafe extern "C" fn(game_mode: *mut c_void, prefix: *const c_char);
+pub type Game_AudioF1Car_Setup_t = unsafe extern "C" fn(car_audio: *mut c_void, init: *mut c_void) -> c_int;
 pub type Game_BaseGameModeSetupDataContract_UpdateSelectedTrackContextual_t =
     unsafe extern "C" fn(contract: *mut c_void);
 pub type Game_Build_CustomisationCatalogue_t = unsafe extern "C" fn(catalogue: *mut c_void);
@@ -5204,6 +5245,8 @@ pub type Ui_F1World_SetLoadoutItemIconOverride_t =
 pub type Ui_F1World_SetLoadoutPillBackgrounds_t = unsafe extern "C" fn(self_: *mut c_void, card: *mut c_void);
 pub type Ui_F1World_UpdateUpgradeCardEntry_t =
     unsafe extern "C" fn(self_: *mut c_void, a2: *mut c_void, entry: *mut *mut c_void) -> u64;
+pub type Ui_Fill_SpawnDesc_CustomisationFromEntrant_t =
+    unsafe extern "C" fn(self_: *mut c_void, entrant_key: *mut u32, spawn_desc: *mut c_void);
 pub type Ui_Format_NumberText_KMSuffix_t = unsafe extern "C" fn(
     fmt: *mut c_void,
     out: *mut c_void,
@@ -9123,6 +9166,11 @@ pub mod bindings {
         kind: "func",
         status: Status::Experimental,
     };
+    pub const Game_AudioF1Car_Setup: Binding = Binding {
+        id: "Game_AudioF1Car_Setup",
+        kind: "func",
+        status: Status::Experimental,
+    };
     pub const Game_AutoResetToTrack_FireDeferred: Binding = Binding {
         id: "Game_AutoResetToTrack_FireDeferred",
         kind: "func",
@@ -9205,6 +9253,11 @@ pub mod bindings {
     };
     pub const Game_CameraHelicopter_Reset: Binding = Binding {
         id: "Game_CameraHelicopter_Reset",
+        kind: "func",
+        status: Status::Experimental,
+    };
+    pub const Game_Camera_SetForViewport: Binding = Binding {
+        id: "Game_Camera_SetForViewport",
         kind: "func",
         status: Status::Experimental,
     };
@@ -12963,6 +13016,11 @@ pub mod bindings {
         kind: "func",
         status: Status::Experimental,
     };
+    pub const Game_ReplayCamera_SetFocusVehicle: Binding = Binding {
+        id: "Game_ReplayCamera_SetFocusVehicle",
+        kind: "func",
+        status: Status::Experimental,
+    };
     pub const Game_ReplayFile_ReadFooter: Binding = Binding {
         id: "Game_ReplayFile_ReadFooter",
         kind: "func",
@@ -13625,6 +13683,11 @@ pub mod bindings {
     };
     pub const Game_Thrustmaster_SetWheelRange: Binding = Binding {
         id: "Game_Thrustmaster_SetWheelRange",
+        kind: "func",
+        status: Status::Experimental,
+    };
+    pub const Game_ThumbnailCarRequest_Construct: Binding = Binding {
+        id: "Game_ThumbnailCarRequest_Construct",
         kind: "func",
         status: Status::Experimental,
     };
@@ -20813,6 +20876,11 @@ pub mod bindings {
         kind: "func",
         status: Status::Experimental,
     };
+    pub const Ui_Fill_SpawnDesc_CustomisationFromEntrant: Binding = Binding {
+        id: "Ui_Fill_SpawnDesc_CustomisationFromEntrant",
+        kind: "func",
+        status: Status::Experimental,
+    };
     pub const Ui_Format_NumberText_KMSuffix: Binding = Binding {
         id: "Ui_Format_NumberText_KMSuffix",
         kind: "func",
@@ -22188,8 +22256,18 @@ pub mod bindings {
         kind: "data",
         status: Status::Experimental,
     };
+    pub const k_Live_DifficultySystemKey: Binding = Binding {
+        id: "k_Live_DifficultySystemKey",
+        kind: "data",
+        status: Status::Experimental,
+    };
     pub const k_Live_EntrantsSystemKey: Binding = Binding {
         id: "k_Live_EntrantsSystemKey",
+        kind: "data",
+        status: Status::Experimental,
+    };
+    pub const k_Live_GameMfdSystemKey: Binding = Binding {
+        id: "k_Live_GameMfdSystemKey",
         kind: "data",
         status: Status::Experimental,
     };
@@ -24185,6 +24263,11 @@ pub mod bindings {
     };
     pub const vt_Game_EntrantsDocumentOpenedMsg: Binding = Binding {
         id: "vt_Game_EntrantsDocumentOpenedMsg",
+        kind: "vtable",
+        status: Status::Experimental,
+    };
+    pub const vt_Game_ExpectedGear: Binding = Binding {
+        id: "vt_Game_ExpectedGear",
         kind: "vtable",
         status: Status::Experimental,
     };
